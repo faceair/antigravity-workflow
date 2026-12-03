@@ -14,8 +14,16 @@ def get_memory_root() -> Path:
     return Path(os.environ.get("MEMORY_ROOT", str(Path.home() / ".gemini" / "memory"))).expanduser()
 
 
+def _is_parent_agent_message(obj: dict) -> bool:
+    if obj.get("type") != "SYSTEM_MESSAGE":
+        return False
+    content = str(obj.get("content") or "")
+    body = content.split("<SYSTEM_MESSAGE>\n", 1)[-1]
+    return body.startswith("[Message]") and "sender=" in body[:160]
+
+
 def is_user_session(transcript_path: str | None, last_user_input: str | None = None) -> bool:
-    """Return True for top-level user sessions (contains USER_INPUT); False for subagents."""
+    """Return True for top-level user sessions; False for subagents started by a parent message."""
     if isinstance(transcript_path, str) and transcript_path.strip():
         p = Path(transcript_path.strip())
         if p.is_file() and p.stat().st_size > 0:
@@ -29,6 +37,10 @@ def is_user_session(transcript_path: str | None, last_user_input: str | None = N
                             obj = json.loads(line)
                         except json.JSONDecodeError:
                             continue
+                        if not isinstance(obj, dict):
+                            continue
+                        if _is_parent_agent_message(obj):
+                            return False
                         if obj.get("type") == "USER_INPUT":
                             return True
                 return False

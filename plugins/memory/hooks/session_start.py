@@ -90,7 +90,7 @@ def main() -> None:
         print("{}")
         return
 
-    if payload.get("invocationNum", 1) != 1:
+    if payload.get("invocationNum", 0) != 0:
         print("{}")
         return
 
