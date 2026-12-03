@@ -1,0 +1,23 @@
+{
+  "builtin": "schedule",
+  "restart_policy": "always",
+  "args": [
+    "CRON_TZ=__TZ__ 0 4 * * 0",
+    "agentapi",
+    "new-conversation",
+    "--",
+    "Read and follow __HOME__/.gemini/config/plugins/memory/skills/skills-maintain/SKILL.md to audit and maintain __HOME__/.gemini/config/plugins/learned-skills/skills (no tarball backups; never modify user-authored skills). Measure description footprint, remove dead shells, prune project-specific skills whose referenced local repository paths are all verified missing on disk (keeping general skills untouched), directly merge clearly fragmented learned-skills clusters (verifying body_bytes/source_bytes >= 0.5 and preserving scripts/), and verify frontmatter integrity. Output a concise summary."
+  ],
+  "description": "Audits learned-skills, prunes dead shells and missing-project skills, and merges fragmented clusters (Sundays 4:00 AM).",
+  "display_name": "Skills Maintain",
+  "agent_permissions": {
+    "access_grants": [
+      "read_file(__HOME__/.gemini/config/plugins/memory/skills/skills-maintain)",
+      "read_file(__HOME__/.gemini/config/plugins/learned-skills/skills)",
+      "write_file(__HOME__/.gemini/config/plugins/learned-skills/skills)",
+      "read_file(__HOME__/.agents/skills)",
+      "command(__PYTHON3__)",
+      "mcp(memory_store/manage_skill)"
+    ]
+  }
+}

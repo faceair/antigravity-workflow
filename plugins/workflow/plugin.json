@@ -1,0 +1,6 @@
+{
+  "name": "workflow",
+  "displayName": "Workflow & Reviewer",
+  "version": "1.0.0",
+  "description": "First-principles engineering rules and an independent read-only Codex (gpt-6.2-sol) reviewer."
+}

@@ -1,0 +1,11 @@
+{
+  "mcpServers": {
+    "store": {
+      "command": "sh",
+      "args": [
+        "-c",
+        "exec python3 \"${PLUGIN_ROOT:-$HOME/.gemini/config/plugins/memory}/mcp/memory_server.py\""
+      ]
+    }
+  }
+}

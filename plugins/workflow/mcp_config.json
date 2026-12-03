@@ -1,0 +1,15 @@
+{
+  "mcpServers": {
+    "reviewer": {
+      "command": "sh",
+      "args": [
+        "-c",
+        "exec python3 \"${PLUGIN_ROOT:-$HOME/.gemini/config/plugins/workflow}/mcp/reviewer_server.py\""
+      ],
+      "env": {
+        "REVIEWER_MODEL": "gpt-6.2-sol",
+        "REVIEWER_EFFORT": "medium"
+      }
+    }
+  }
+}

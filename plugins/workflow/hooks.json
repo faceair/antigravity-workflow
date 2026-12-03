@@ -1,0 +1,11 @@
+{
+  "workflow-guard": {
+    "Stop": [
+      {
+        "type": "command",
+        "command": "python3 ./hooks/stop_unfinished_steps.py",
+        "timeout": 10
+      }
+    ]
+  }
+}

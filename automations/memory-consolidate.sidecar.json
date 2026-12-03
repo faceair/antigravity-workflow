@@ -1,0 +1,21 @@
+{
+  "builtin": "schedule",
+  "restart_policy": "always",
+  "args": [
+    "CRON_TZ=__TZ__ 0 3 * * *",
+    "agentapi",
+    "new-conversation",
+    "--",
+    "Read and follow __HOME__/.gemini/config/plugins/memory/skills/memory-consolidate/SKILL.md. Run __PYTHON3__ __HOME__/.gemini/config/plugins/memory/skills/memory-consolidate/scripts/prepare_consolidation.py --min-idle-hours 1 --prune-missing to prune missing/tmp project memories and collect pending sessions. If no pending sessions exist, report any prunedProjects (or reply briefly) and stop. Otherwise run Phase 1 and Phase 2 to update each affected project's MEMORY.md, memory_summary.md, and raw_memories.md under __HOME__/.gemini/memory/projects/<project>/ (redacting secrets, NEVER overwriting learned.md), then advance watermark.json with --mark-done <maxMtime>."
+  ],
+  "description": "Prunes missing project memories and distills new sessions into MEMORY.md / memory_summary.md (daily 3:00 AM).",
+  "display_name": "Memory Consolidate",
+  "agent_permissions": {
+    "access_grants": [
+      "command(__PYTHON3__ __HOME__/.gemini/config/plugins/memory/skills/memory-consolidate/scripts/prepare_consolidation.py)",
+      "read_file(__HOME__/.gemini/config/plugins/memory/skills/memory-consolidate)",
+      "read_file(__HOME__/.gemini/memory)",
+      "write_file(__HOME__/.gemini/memory)"
+    ]
+  }
+}
