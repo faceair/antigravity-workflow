@@ -1,5 +1,12 @@
 {
   "workflow-guard": {
+    "PreInvocation": [
+      {
+        "type": "command",
+        "command": "python3 ./hooks/inject_workflow.py",
+        "timeout": 10
+      }
+    ],
     "Stop": [
       {
         "type": "command",
