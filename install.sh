@@ -6,19 +6,27 @@ GEMINI_CONFIG_DIR="${GEMINI_CONFIG_DIR:-$HOME/.gemini/config}"
 PLUGINS_DIR="$GEMINI_CONFIG_DIR/plugins"
 SIDECARS_DIR="$GEMINI_CONFIG_DIR/sidecars"
 PYTHON3_BIN="${PYTHON3_BIN:-$(command -v python3 || true)}"
+export PATH="$HOME/.bun/bin:$HOME/.cargo/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"
+BUN_BIN="${BUN_BIN:-$(command -v bun || true)}"
+CARGO_BIN="${CARGO_BIN:-$(command -v cargo || true)}"
 CRON_TZ_VALUE="${CRON_TZ:-Asia/Shanghai}"
 
 WITH_AUTOMATIONS=0
 FORCE_AUTOMATIONS=0
+SKIP_OMP_RUNTIME=0
+WITH_BROWSER_RELAY=0
 
 usage() {
   cat <<EOF
 Usage: ./install.sh [OPTIONS]
 
-Install the workflow, memory, and learned-skills Antigravity plugins into:
+Install the workflow, memory, learned-skills, and omp-runtime Antigravity plugins into:
   $PLUGINS_DIR
 
 Options:
+  --with-browser-relay  Also stage the unpacked Chrome Relay extension and register its
+                        Native Messaging host (~/.gemini/omp-runtime/browser-relay/)
+  --skip-omp-runtime    Skip building and installing the omp-runtime plugin
   --with-automations    Also install scheduled automation templates (memory-consolidate,
                         skills-maintain) into $SIDECARS_DIR
   --force-automations   Overwrite existing sidecar.json files when used with --with-automations
@@ -29,6 +37,14 @@ EOF
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
+    --with-browser-relay)
+      WITH_BROWSER_RELAY=1
+      shift
+      ;;
+    --skip-omp-runtime)
+      SKIP_OMP_RUNTIME=1
+      shift
+      ;;
     --with-automations)
       WITH_AUTOMATIONS=1
       shift
@@ -72,6 +88,68 @@ echo "Ensuring learned-skills plugin container (preserving any existing skills) 
 mkdir -p "$PLUGINS_DIR/learned-skills/skills"
 cp "$REPO_DIR/plugins/learned-skills/plugin.json" "$PLUGINS_DIR/learned-skills/plugin.json"
 
+OMP_RUNTIME_INSTALLED=0
+if [[ "$SKIP_OMP_RUNTIME" -eq 1 ]]; then
+  echo "Skipping omp-runtime (--skip-omp-runtime)."
+elif [[ -z "$BUN_BIN" || -z "$CARGO_BIN" ]]; then
+  echo "Warning: skipping omp-runtime build because bun (${BUN_BIN:-missing}) or cargo (${CARGO_BIN:-missing}) was not found." >&2
+else
+  echo "Building omp-runtime (native desktop addon + Chrome Relay extension) ..."
+  OMP_SRC="$REPO_DIR/plugins/omp-runtime"
+  (
+    cd "$OMP_SRC"
+    "$BUN_BIN" install --offline >/dev/null 2>&1 || "$BUN_BIN" install
+    "$CARGO_BIN" build --release --offline --manifest-path native/Cargo.toml >/dev/null 2>&1 || \
+      "$CARGO_BIN" build --release --manifest-path native/Cargo.toml
+
+    case "$(uname -s)" in
+      Darwin) NATIVE_LIB="native/target/release/libomp_desktop_natives.dylib" ;;
+      Linux)  NATIVE_LIB="native/target/release/libomp_desktop_natives.so" ;;
+      *)      NATIVE_LIB="native/target/release/omp_desktop_natives.dll" ;;
+    esac
+    cp -f "$NATIVE_LIB" "native/omp_desktop_natives.node"
+    "$BUN_BIN" scripts/build-relay-extension.ts
+  )
+
+  echo "Installing omp-runtime plugin to $PLUGINS_DIR/omp-runtime ..."
+  mkdir -p "$PLUGINS_DIR/omp-runtime"
+  rsync -a --delete \
+    --exclude='__pycache__' \
+    --exclude='*.pyc' \
+    --exclude='.DS_Store' \
+    --exclude='node_modules' \
+    --exclude='test' \
+    --exclude='native/target' \
+    --exclude='native/src' \
+    --exclude='native/Cargo.toml' \
+    --exclude='native/Cargo.lock' \
+    --exclude='native/build.rs' \
+    --exclude='browser-relay-extension/src' \
+    "$OMP_SRC/" "$PLUGINS_DIR/omp-runtime/"
+
+  cp -f "$REPO_DIR/THIRD-PARTY-NOTICES.md" "$PLUGINS_DIR/omp-runtime/THIRD-PARTY-NOTICES.md"
+  find "$PLUGINS_DIR/omp-runtime" -name '*.py' -exec chmod +x {} +
+  chmod +x "$PLUGINS_DIR/omp-runtime/src/mcp-server.ts"
+  (
+    cd "$PLUGINS_DIR/omp-runtime"
+    "$BUN_BIN" install --offline --production >/dev/null 2>&1 || "$BUN_BIN" install --production
+  )
+  OMP_RUNTIME_INSTALLED=1
+
+  if [[ "$WITH_BROWSER_RELAY" -eq 1 ]]; then
+    echo "Registering Chrome Relay Native Messaging host ..."
+    (
+      cd "$PLUGINS_DIR/omp-runtime"
+      "$BUN_BIN" -e '
+        import { installBrowserRelay } from "./src/browser/relay/install.ts";
+        const stateDir = process.env.OMP_RUNTIME_STATE_DIR || `${process.env.HOME}/.gemini/omp-runtime`;
+        const res = await installBrowserRelay({ stateDir, pluginRoot: process.cwd() });
+        console.log(res.instructions);
+      '
+    )
+  fi
+fi
+
 if [[ "$WITH_AUTOMATIONS" -eq 1 ]]; then
   echo "Installing scheduled automation templates to $SIDECARS_DIR (TZ=$CRON_TZ_VALUE) ..."
   for id in memory-consolidate skills-maintain; do
@@ -103,8 +181,15 @@ echo "Done! Installed plugins:"
 echo "  - $PLUGINS_DIR/workflow"
 echo "  - $PLUGINS_DIR/memory"
 echo "  - $PLUGINS_DIR/learned-skills"
+if [[ "$OMP_RUNTIME_INSTALLED" -eq 1 ]]; then
+  echo "  - $PLUGINS_DIR/omp-runtime"
+fi
 echo ""
 echo "Notes:"
 echo "  - Plugins load automatically in Antigravity on the next turn."
 echo "  - To customize the Codex reviewer model/effort/binary, edit:"
 echo "      $PLUGINS_DIR/workflow/mcp_config.json"
+if [[ "$OMP_RUNTIME_INSTALLED" -eq 1 && "$WITH_BROWSER_RELAY" -eq 0 ]]; then
+  echo "  - To set up the Chrome Relay extension for real-Chrome browser automation, run:"
+  echo "      ./install.sh --with-browser-relay"
+fi

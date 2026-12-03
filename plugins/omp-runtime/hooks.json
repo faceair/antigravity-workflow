@@ -1,0 +1,30 @@
+{
+  "omp-runtime-lifecycle": {
+    "PreInvocation": [
+      {
+        "type": "command",
+        "command": "python3 ./hooks/lifecycle.py",
+        "timeout": 5
+      }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "call_mcp_tool|generic|omp.*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 ./hooks/lifecycle.py",
+            "timeout": 5
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "type": "command",
+        "command": "python3 ./hooks/lifecycle.py",
+        "timeout": 5
+      }
+    ]
+  }
+}

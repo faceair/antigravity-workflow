@@ -1,0 +1,143 @@
+/**
+ * Derived from oh-my-pi (MIT License).
+ */
+import { ToolError } from "../contracts";
+
+const NON_SERIALIZABLE_RUN_ARGUMENT = "Run argument is not JSON-serializable; pass plain data";
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+	if (value === null || typeof value !== "object") return false;
+	const prototype = Object.getPrototypeOf(value);
+	return prototype === Object.prototype || prototype === null;
+}
+
+function toJson(value: unknown): string {
+	let rendered: string | undefined;
+	try {
+		rendered = JSON.stringify(value);
+	} catch {
+		throw new ToolError(NON_SERIALIZABLE_RUN_ARGUMENT);
+	}
+	if (rendered === undefined) throw new ToolError(NON_SERIALIZABLE_RUN_ARGUMENT);
+	return rendered;
+}
+
+export function compileRunFunction(source: string): unknown {
+	return new Function(`return (${source}\n);`)();
+}
+
+interface RunArgFold<T> {
+	undefined: T;
+	hole: T;
+	fn(source: string): T;
+	re(source: string, flags: string): T;
+	array(items: T[]): T;
+	object(members: [key: string, value: T][]): T;
+	leaf(value: unknown): T;
+}
+
+function foldRunArg<T>(value: unknown, fold: RunArgFold<T>, seen: Set<object>): T {
+	if (value === undefined) return fold.undefined;
+	const isObject = isPlainObject(value);
+	if (isObject) {
+		const keys = Reflect.ownKeys(value);
+		if (keys.length === 1 && keys[0] === "__omp_fn" && typeof value.__omp_fn === "string")
+			return fold.fn(value.__omp_fn);
+		if (keys.length === 1 && keys[0] === "__omp_re") {
+			const re = value.__omp_re;
+			if (
+				isPlainObject(re) &&
+				typeof re.source === "string" &&
+				(re.flags === undefined || typeof re.flags === "string")
+			)
+				return fold.re(re.source, re.flags ?? "");
+		}
+	}
+	if (!isObject && !Array.isArray(value)) return fold.leaf(value);
+	if (seen.has(value)) throw new ToolError(NON_SERIALIZABLE_RUN_ARGUMENT);
+	seen.add(value);
+	try {
+		if (Array.isArray(value)) {
+			return fold.array(value.map(item => (item === undefined ? fold.hole : foldRunArg(item, fold, seen))));
+		}
+		const members: [string, T][] = [];
+		for (const key in value) {
+			const item = value[key];
+			if (item !== undefined) members.push([key, foldRunArg(item, fold, seen)]);
+		}
+		return fold.object(members);
+	} finally {
+		seen.delete(value);
+	}
+}
+
+const MATERIALIZE: RunArgFold<unknown> = {
+	undefined: undefined,
+	hole: null,
+	fn: compileRunFunction,
+	re: (source, flags) => new RegExp(source, flags),
+	array: items => items,
+	object: members => {
+		const out: Record<string, unknown> = {};
+		for (const [key, value] of members) {
+			Object.defineProperty(out, key, { value, writable: true, enumerable: true, configurable: true });
+		}
+		return out;
+	},
+	leaf: value => {
+		if (value === null || typeof value === "string" || typeof value === "boolean") return value;
+		if (typeof value === "number") {
+			if (!Number.isFinite(value)) return null;
+			return Object.is(value, -0) ? 0 : value;
+		}
+		return JSON.parse(toJson(value));
+	},
+};
+
+const RENDER: RunArgFold<string> = {
+	undefined: "undefined",
+	hole: "null",
+	fn: source => `(${source})`,
+	re: (source, flags) => `new RegExp(${JSON.stringify(source)}, ${JSON.stringify(flags)})`,
+	array: items => `[${items.join(",")}]`,
+	object: members =>
+		`{${members.map(([key, value]) => `${key === "__proto__" ? `["__proto__"]` : JSON.stringify(key)}:${value}`).join(",")}}`,
+	leaf: toJson,
+};
+
+export function materializeRunArg(value: unknown): unknown {
+	return foldRunArg(value, MATERIALIZE, new Set());
+}
+
+export function renderRunArg(value: unknown): string {
+	return foldRunArg(value, RENDER, new Set());
+}
+
+export interface CallStep {
+	method: string;
+	args: readonly unknown[];
+}
+
+export function renderCallChain(chain: readonly CallStep[]): string {
+	return renderStatusCallChain(chain, () => undefined);
+}
+
+export function renderStatusCallChain(
+	chain: readonly CallStep[],
+	textStart: (step: CallStep, index: number) => number | undefined,
+): string {
+	return chain
+		.map((step, index) => {
+			const start = textStart(step, index);
+			const args = step.args.map((arg, position) =>
+				start !== undefined && position >= start ? "<hidden>" : renderRunArg(arg),
+			);
+			return `${step.method}(${args.join(", ")})`;
+		})
+		.join(".");
+}
+
+export function renderFunctionRun(fnSource: string, scopeNames: readonly string[], args: readonly unknown[]): string {
+	const renderedArgs = args.map(value => `, ${renderRunArg(value)}`).join("");
+	return `return await (${fnSource})({ ${scopeNames.join(", ")} }${renderedArgs});`;
+}

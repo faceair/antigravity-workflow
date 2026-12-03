@@ -1,0 +1,6 @@
+{
+  "name": "omp-runtime",
+  "displayName": "OMP Runtime (Eval, Browser & Computer Use)",
+  "version": "1.0.0",
+  "description": "Stateful JS/Python eval kernels with real-Chrome Browser Relay and native desktop Computer Use."
+}

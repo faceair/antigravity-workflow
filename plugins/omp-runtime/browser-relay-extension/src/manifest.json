@@ -1,0 +1,36 @@
+{
+	"manifest_version": 3,
+	"name": "omp",
+	"version": "0.2.0",
+	"description": "omp Chrome Relay: connect your browser tabs to the local omp-runtime relay.",
+	"minimum_chrome_version": "120",
+	"permissions": [
+		"debugger",
+		"tabs",
+		"tabGroups",
+		"scripting",
+		"nativeMessaging",
+		"downloads",
+		"storage"
+	],
+	"host_permissions": ["<all_urls>"],
+	"background": {
+		"service_worker": "background.js",
+		"type": "module"
+	},
+	"action": {
+		"default_title": "omp · Browser relay",
+		"default_icon": {
+			"16": "icons/omp-16.png",
+			"32": "icons/omp-32.png",
+			"48": "icons/omp-48.png",
+			"128": "icons/omp-128.png"
+		}
+	},
+	"icons": {
+		"16": "icons/omp-16.png",
+		"32": "icons/omp-32.png",
+		"48": "icons/omp-48.png",
+		"128": "icons/omp-128.png"
+	}
+}

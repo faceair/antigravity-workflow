@@ -2,7 +2,7 @@
 
 **English** | [简体中文](./README.zh-CN.md)
 
-A self-hosted suite of engineering plugins for [Antigravity](https://antigravity.google), combining **First-Principles Engineering Rules & an Independent Read-Only Reviewer (`workflow`)**, **Cross-Session Memory & Auto-Learn (`memory`)**, and an **Isolated Container for Auto-Managed Skills (`learned-skills`)**.
+A self-hosted suite of engineering plugins for [Antigravity](https://antigravity.google), combining **First-Principles Engineering Rules & an Independent Read-Only Reviewer (`workflow`)**, **Cross-Session Memory & Auto-Learn (`memory`)**, an **Isolated Container for Auto-Managed Skills (`learned-skills`)**, and a **Stateful Eval, Chrome Relay & Native Desktop Runtime (`omp-runtime`)**.
 
 > [!NOTE]
 > This repository ships only the plugin code, installer, and scheduled automation templates. **No personal memory data (`~/.gemini/memory`) or learned skills (`learned-skills/skills/*`) are included**—you start with a clean slate and build your own knowledge base.
@@ -31,6 +31,7 @@ flowchart LR
 | **`workflow`** | Engineering rules + Read-only Codex Reviewer MCP + Unfinished-steps Stop hook | Enforces first-principles design and minimal-sound verification; invokes an independent read-only Codex reviewer before major deliveries; blocks premature stops while `update_steps` items remain unfinished. |
 | **`memory`** | Session-start memory injection + Auto-Learn Stop hook + `learn`/`manage_skill` MCP + Maintenance skills | Automatically recalls project architecture, environment quirks, and user preferences; distills repeatable procedures into skills after substantive turns; supports offline consolidation and hygiene. |
 | **`learned-skills`** | Empty container plugin for auto-managed skills | Physically isolates auto-generated skills from hand-authored or third-party skills (`~/.agents/skills`, etc.) so they can be audited, merged, or toggled as a single unit. |
+| **`omp-runtime`** | Retained JS/Py `eval` kernels + Chrome Relay `browser` prelude + Native desktop `computer` prelude | Persistent per-conversation JS/Python cells; drives real logged-in Chrome tabs via the Chrome Relay extension without restarting Chrome; automates native desktop apps via OS Accessibility (`AX`) and screenshots without stealing foreground focus. |
 
 ---
 
@@ -66,6 +67,17 @@ flowchart LR
 - Ships with only `plugin.json` and an empty `skills/` directory.
 - Every skill created via `manage_skill` lands in `~/.gemini/config/plugins/learned-skills/skills/<skill-name>/SKILL.md` and is automatically discovered by Antigravity.
 
+### 4. `omp-runtime` (Eval, Browser Relay & Computer Use)
+
+- **Retained Dual-Language `eval` Kernels (`src/eval/`)**
+  - Isolates persistent **Bun Worker VM (`js`)** and **`asyncio` Python (`py`)** kernels per `conversationId`, supporting top-level `await`, `%load`, `%pip install` / `%bun add`, `read`/`write`, inline image blocks, and 120s async slicing via `eval_wait`.
+- **`browser` Prelude (Chrome Relay Extension Only, `src/browser/` + `browser-relay-extension/`)**
+  - Bundles a standalone MV3 Chrome extension and Native Messaging host to drive real logged-in Chrome tabs (`browser.open`, `observe`, `ariaSnapshot`, CSS-pixel screenshot mapping, `tab.run`), leaving ordinary isolated browsing to Antigravity's built-in `browser` subagent.
+- **`computer` Prelude (Native Desktop Control, `src/computer/` + `native/`)**
+  - Standalone Rust N-API addon (`omp-desktop-natives`) providing `ScreenCaptureKit` capture, background non-activating window input (`SkyLight` on macOS), `AXUIElement` trees (`[ref=eN]`), model-aware `1280×896` coordinate-safe image caps, physical `Esc` emergency stop, and crash-safe input release.
+- **Lifecycle Hooks (`hooks/lifecycle.py`)**
+  - Enforces host-bound `conversationId`/`cwd`/`modelName` routing across `PreInvocation` and `PreToolUse` (lifting `Esc` locks on new user input), prompts for runtime confirmation before any foreground desktop takeover or macOS menu-opening action, and releases display-sleep assertions on `Stop`.
+
 ---
 
 ## 3. Installation & Configuration
@@ -73,8 +85,9 @@ flowchart LR
 ### Prerequisites
 
 1. **Antigravity** (with `~/.gemini/config/plugins/` plugin discovery and `sidecars/` scheduled automations).
-2. **Python 3.9+** (standard library only; zero third-party packages).
-3. **Codex CLI** (only required for the `workflow` Reviewer MCP): install and authenticate `codex` (auto-discovered from `PATH`, `~/.local/bin/codex`, or `/opt/homebrew/bin/codex`).
+2. **Python 3.9+** (standard library only for hooks and core MCP servers).
+3. **Bun + Rust (`cargo`)** (required to build `omp-runtime`; automatically skipped if absent or if `--skip-omp-runtime` is passed).
+4. **Codex CLI** (only required for the `workflow` Reviewer MCP): install and authenticate `codex` (auto-discovered from `PATH`, `~/.local/bin/codex`, or `/opt/homebrew/bin/codex`).
 
 ### Quick Install
 
@@ -82,8 +95,11 @@ flowchart LR
 git clone https://github.com/faceair/antigravity-workflow.git
 cd antigravity-workflow
 
-# Install the three plugins (idempotent: updates workflow & memory while preserving existing learned-skills/skills)
+# Install all plugins (workflow, memory, learned-skills, and omp-runtime)
 ./install.sh
+
+# Also stage the Chrome Relay extension and register its Native Messaging host
+./install.sh --with-browser-relay
 
 # Or also install the two scheduled automation templates (customize --tz with your IANA timezone)
 ./install.sh --with-automations --tz Asia/Shanghai
@@ -213,7 +229,16 @@ Enable both tasks in the **Automations** dashboard once created.
     │       │   └── scripts/prepare_consolidation.py
     │       └── skills-maintain/
     │           └── SKILL.md
-    └── learned-skills/                       # Isolated container for auto-managed skills (empty shell)
+    ├── learned-skills/                       # Isolated container for auto-managed skills (empty shell)
+    │   ├── plugin.json
+    │   └── skills/.gitkeep
+    └── omp-runtime/                          # Retained JS/Py Eval + Chrome Relay + Native Desktop runtime
         ├── plugin.json
-        └── skills/.gitkeep
+        ├── hooks.json
+        ├── mcp_config.json
+        ├── rules/AGENTS.md
+        ├── hooks/lifecycle.py
+        ├── src/                              # MCP Server, Session Router, Eval/Browser/Computer runtimes
+        ├── browser-relay-extension/          # Standalone MV3 Chrome Relay extension
+        └── native/                           # Standalone Rust N-API desktop addon
 ```

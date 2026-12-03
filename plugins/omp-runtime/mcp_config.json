@@ -1,0 +1,11 @@
+{
+  "mcpServers": {
+    "host": {
+      "command": "sh",
+      "args": [
+        "-c",
+        "export PATH=\"$HOME/.bun/bin:/opt/homebrew/bin:/usr/local/bin:$PATH\"; exec bun \"${PLUGIN_ROOT:-$HOME/.gemini/config/plugins/omp-runtime}/src/mcp-server.ts\""
+      ]
+    }
+  }
+}
