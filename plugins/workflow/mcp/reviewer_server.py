@@ -12,8 +12,11 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
+import uuid
+from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 
 def _resolve_codex_bin() -> str:
@@ -33,10 +36,22 @@ def _resolve_codex_bin() -> str:
     return "codex"
 
 
+def _parse_optional_timeout(env_name: str, default: float | None = None) -> float | None:
+    raw = os.environ.get(env_name, "").strip()
+    if not raw:
+        return default
+    val = float(raw)
+    return val if val > 0 else None
+
+
 CODEX_BIN = _resolve_codex_bin()
 DEFAULT_MODEL = os.environ.get("REVIEWER_MODEL", "gpt-6.2-sol")
 DEFAULT_EFFORT = os.environ.get("REVIEWER_EFFORT", "medium")
-DEFAULT_TIMEOUT = int(os.environ.get("REVIEWER_TIMEOUT_SECONDS", "600"))
+# No subprocess timeout by default: wait until codex explicitly exits.
+DEFAULT_TIMEOUT: float | None = _parse_optional_timeout("REVIEWER_TIMEOUT_SECONDS", None)
+# Per-MCP-call wait budget (stays safely below Antigravity's 3m MCP client timeout).
+MAX_WAIT_SLICE: float = 150.0
+DEFAULT_WAIT_SLICE: float = min(_parse_optional_timeout("REVIEWER_WAIT_SECONDS", 120.0) or 120.0, MAX_WAIT_SLICE)
 PROMPT_PATH = Path(__file__).with_name("reviewer_prompt.md")
 
 # Isolate reviewer sessions from Codex cross-session memory, goals, apps, plugins, hooks, and host skills.
@@ -64,6 +79,70 @@ ISOLATION_FLAGS = [
 ]
 
 WRITE_LOCK = threading.Lock()
+JOBS_LOCK = threading.Lock()
+
+
+@dataclass
+class ReviewJob:
+    job_id: str
+    kind: str
+    started_at: float = field(default_factory=time.monotonic)
+    done: threading.Event = field(default_factory=threading.Event)
+    result: dict[str, Any] | None = None
+    error: Exception | None = None
+
+
+JOBS: dict[str, ReviewJob] = {}
+
+
+def start_and_wait_job(kind: str, fn: Callable[[], dict[str, Any]], wait_seconds: float | None = None) -> dict[str, Any]:
+    job_id = uuid.uuid4().hex[:12]
+    job = ReviewJob(job_id=job_id, kind=kind)
+    with JOBS_LOCK:
+        JOBS[job_id] = job
+
+    def _runner() -> None:
+        try:
+            job.result = fn()
+        except Exception as exc:
+            job.error = exc
+        finally:
+            job.done.set()
+
+    t = threading.Thread(target=_runner, daemon=True)
+    t.start()
+    return wait_job(job_id, wait_seconds)
+
+
+def wait_job(job_id: str, wait_seconds: float | None = None) -> dict[str, Any]:
+    with JOBS_LOCK:
+        job = JOBS.get(job_id)
+    if job is None:
+        raise ValueError(f"Unknown or already completed job_id: {job_id}")
+
+    slice_sec = DEFAULT_WAIT_SLICE
+    if wait_seconds is not None:
+        slice_sec = max(1.0, min(float(wait_seconds), MAX_WAIT_SLICE))
+
+    if not job.done.wait(timeout=slice_sec):
+        elapsed = int(round(time.monotonic() - job.started_at))
+        return {
+            "status": "running",
+            "job_id": job_id,
+            "kind": job.kind,
+            "elapsed_seconds": elapsed,
+            "message": (
+                f"Reviewer job {job_id} is still running ({elapsed}s elapsed). "
+                "Call reviewer_wait(job_id) to keep waiting until codex finishes or exits with an error."
+            ),
+        }
+
+    with JOBS_LOCK:
+        JOBS.pop(job_id, None)
+    if job.error is not None:
+        raise job.error
+    assert job.result is not None
+    return job.result
 
 
 def send_json(payload: dict[str, Any]) -> None:
@@ -201,7 +280,7 @@ def run_codex(cmd: list[str], prompt: str, cwd: str | None = None) -> dict[str, 
             pass
 
 
-def handle_reviewer_start(args: dict[str, Any]) -> dict[str, Any]:
+def _prepare_reviewer_start(args: dict[str, Any]) -> tuple[list[str], str, str, str]:
     cwd = args.get("cwd")
     packet = args.get("packet")
     if not isinstance(cwd, str) or not cwd.strip():
@@ -242,10 +321,22 @@ def handle_reviewer_start(args: dict[str, Any]) -> dict[str, Any]:
         "--json",
         "-",
     ]
+    return cmd, full_prompt, cwd, effort
+
+
+def _exec_reviewer_start(cmd: list[str], full_prompt: str, cwd: str, effort: str) -> dict[str, Any]:
     res = run_codex(cmd, full_prompt, cwd=cwd)
     res["model"] = DEFAULT_MODEL
     res["effort"] = effort
     return res
+
+
+def handle_reviewer_start(args: dict[str, Any]) -> dict[str, Any]:
+    cmd, full_prompt, cwd, effort = _prepare_reviewer_start(args)
+    return start_and_wait_job(
+        "reviewer_start",
+        lambda: _exec_reviewer_start(cmd, full_prompt, cwd, effort),
+    )
 
 
 def handle_reviewer_resume(args: dict[str, Any]) -> dict[str, Any]:
@@ -257,6 +348,8 @@ def handle_reviewer_resume(args: dict[str, Any]) -> dict[str, Any]:
         raise ValueError("`message` is required.")
 
     effort = args.get("effort") or DEFAULT_EFFORT
+    clean_session = session_id.strip()
+    clean_message = message.strip()
     cmd = [
         CODEX_BIN,
         "exec",
@@ -268,15 +361,19 @@ def handle_reviewer_resume(args: dict[str, Any]) -> dict[str, Any]:
         "--skip-git-repo-check",
         *ISOLATION_FLAGS,
         "--json",
-        session_id.strip(),
+        clean_session,
         "-",
     ]
-    res = run_codex(cmd, message.strip())
-    if not res.get("session_id"):
-        res["session_id"] = session_id.strip()
-    res["model"] = DEFAULT_MODEL
-    res["effort"] = effort
-    return res
+
+    def _run() -> dict[str, Any]:
+        res = run_codex(cmd, clean_message)
+        if not res.get("session_id"):
+            res["session_id"] = clean_session
+        res["model"] = DEFAULT_MODEL
+        res["effort"] = effort
+        return res
+
+    return start_and_wait_job("reviewer_resume", _run)
 
 
 def handle_reviewer_start_batch(args: dict[str, Any]) -> dict[str, Any]:
@@ -292,7 +389,7 @@ def handle_reviewer_start_batch(args: dict[str, Any]) -> dict[str, Any]:
     default_transcript = args.get("transcript_path")
     default_effort = args.get("effort")
 
-    validated: list[tuple[int, str, dict[str, Any]]] = []
+    validated: list[tuple[int, str, tuple[list[str], str, str, str]]] = []
     for i, item in enumerate(tasks):
         if not isinstance(item, dict):
             raise ValueError(f"tasks[{i}] must be an object.")
@@ -308,25 +405,38 @@ def handle_reviewer_start_batch(args: dict[str, Any]) -> dict[str, Any]:
             "effort": item.get("effort") or default_effort,
             "transcript_path": item.get("transcript_path") or default_transcript,
         }
-        validated.append((i, label_str, sub_args))
+        validated.append((i, label_str, _prepare_reviewer_start(sub_args)))
 
-    results: list[dict[str, Any] | None] = [None] * len(validated)
+    def _run_batch() -> dict[str, Any]:
+        results: list[dict[str, Any] | None] = [None] * len(validated)
 
-    def _run_one(idx: int, label_str: str, sub_args: dict[str, Any]) -> tuple[int, dict[str, Any]]:
-        try:
-            res = handle_reviewer_start(sub_args)
-            return idx, {"label": label_str, **res}
-        except Exception as exc:
-            return idx, {"label": label_str, "error": str(exc)}
+        def _run_one(idx: int, label_str: str, prep: tuple[list[str], str, str, str]) -> tuple[int, dict[str, Any]]:
+            try:
+                res = _exec_reviewer_start(*prep)
+                return idx, {"label": label_str, **res}
+            except Exception as exc:
+                return idx, {"label": label_str, "error": str(exc)}
 
-    max_workers = min(len(validated), 6)
-    with concurrent.futures.ThreadPoolExecutor(max_workers=max_workers) as pool:
-        futures = [pool.submit(_run_one, idx, label_str, sub_args) for idx, label_str, sub_args in validated]
-        for fut in concurrent.futures.as_completed(futures):
-            idx, out = fut.result()
-            results[idx] = out
+        max_workers = min(len(validated), 6)
+        with concurrent.futures.ThreadPoolExecutor(max_workers=max_workers) as pool:
+            futures = [pool.submit(_run_one, idx, label_str, prep) for idx, label_str, prep in validated]
+            for fut in concurrent.futures.as_completed(futures):
+                idx, out = fut.result()
+                results[idx] = out
 
-    return {"count": len(results), "results": results}
+        return {"count": len(results), "results": results}
+
+    return start_and_wait_job("reviewer_start_batch", _run_batch)
+
+
+def handle_reviewer_wait(args: dict[str, Any]) -> dict[str, Any]:
+    job_id = args.get("job_id")
+    if not isinstance(job_id, str) or not job_id.strip():
+        raise ValueError("`job_id` is required.")
+    wait_seconds = args.get("wait_seconds")
+    if wait_seconds is not None and not isinstance(wait_seconds, (int, float)):
+        raise ValueError("`wait_seconds` must be a number.")
+    return wait_job(job_id.strip(), wait_seconds)
 
 
 TOOLS = [
@@ -453,6 +563,27 @@ TOOLS = [
             "required": ["session_id", "message"],
         },
     },
+    {
+        "name": "reviewer_wait",
+        "description": (
+            "Continue waiting for a long-running reviewer_start, reviewer_start_batch, or reviewer_resume "
+            "job that returned status='running' with a job_id. Repeat until it completes or codex exits with an error."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "job_id": {
+                    "type": "string",
+                    "description": "The job_id returned when a reviewer call returned status='running'.",
+                },
+                "wait_seconds": {
+                    "type": "number",
+                    "description": "Optional per-call wait slice in seconds (default 120, max 150).",
+                },
+            },
+            "required": ["job_id"],
+        },
+    },
 ]
 
 
@@ -466,6 +597,8 @@ def dispatch_tool_call(req_id: Any, params: dict[str, Any]) -> None:
             data = handle_reviewer_start_batch(args)
         elif name == "reviewer_resume":
             data = handle_reviewer_resume(args)
+        elif name == "reviewer_wait":
+            data = handle_reviewer_wait(args)
         else:
             send_error(req_id, -32601, f"Unknown tool: {name}")
             return
