@@ -157,13 +157,8 @@ def main() -> None:
         header_lines.append(f"- Full `learned.md`: `{learned_path}`")
     header_lines.extend([
         "Rules:",
-        "- Memory is heuristic/process context; current repo files, runtime output, and user instructions win when they conflict.",
-        "- Verify against current repository state before acting on memory.",
-        "",
-        "## Memory & Auto-Learn",
-        "Use `memory_store` (`learn` / `manage_skill`) sparingly for durable, reusable signal:",
-        "- **`learn`**: Save concise project lessons (conventions, environment quirks, resolved root causes, user preferences) to `learned.md`, or `scope: \"global\"` for machine-wide facts.",
-        "- **`manage_skill`**: Create, update, list, or delete auto-managed procedural playbooks inside `~/.gemini/config/plugins/learned-skills/skills`; prefer updating an existing managed skill over creating a duplicate.",
+        "- Memory is heuristic/process context; verify against current repo state, runtime output, and user instructions when they conflict.",
+        "- Save durable project/global facts (`learn`) or repeatable playbooks (`manage_skill`, prefer updating existing) sparingly via `memory_store`.",
     ])
 
     sections = ["\n".join(header_lines)]

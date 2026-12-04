@@ -15,9 +15,8 @@ IGNORED_TOOLS = {"update_focus", "update_steps"}
 NUDGE_MARKER = "Automated capture turn"
 
 NUDGE_REASON = (
-    f"{NUDGE_MARKER} (not a user reply). If your previous turn produced durable, reusable signal, "
-    "save it now: repeatable procedure -> `manage_skill`; durable project fact, convention, or preference -> "
-    "`learn`. Otherwise reply 'No new memory.' and stop."
+    f"{NUDGE_MARKER} (not a user reply). If the previous turn produced durable, reusable signal, "
+    "save it via `memory_store` (`learn` or `manage_skill`). Otherwise reply 'No new memory.' and stop."
 )
 
 
