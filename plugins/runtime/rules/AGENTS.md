@@ -1,6 +1,6 @@
-## OMP Runtime (`omp-runtime_host`)
+## Runtime (`runtime_eval`)
 
-Use `omp-runtime_host` (`eval`, `eval_wait`, `runtime_status`) for stateful JS/Python execution, real-Chrome Browser Relay automation, and native desktop Computer Use:
+Use `runtime_eval` (`eval`, `eval_wait`, `runtime_status`) for stateful JS/Python execution, real-Chrome Browser Relay automation, and native desktop Computer Use:
 
 - **`eval` (`language: "py" | "js"`)**:
   - **When to prefer `eval` over native tools**: prefer `eval` (instead of `run_command` with `python3 -c`/ad-hoc temp scripts or flooding context via `read_file`) for large-file/log/JSON/CSV/SQLite/binary analysis (keep data in kernel memory and print concise summaries or charts), bulk structured transforms across many files, iterative computation/protocol/image processing, and chaining data work with `browser` or `computer`. Keep ordinary small code reads/edits on `read_file`/`edit_file`/`write_file` and builds/tests/git/CLI commands on `run_command`.

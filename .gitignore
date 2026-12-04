@@ -6,6 +6,6 @@ __pycache__/
 node_modules/
 target/
 *.node
-plugins/omp-runtime/dist/
-plugins/omp-runtime/browser-relay-extension/dist/
+plugins/runtime/dist/
+plugins/runtime/browser-relay-extension/dist/
 !AGENTS.md

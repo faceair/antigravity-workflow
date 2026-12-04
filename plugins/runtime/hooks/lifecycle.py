@@ -14,7 +14,7 @@ import time
 from pathlib import Path
 from typing import Any
 
-TARGET_SERVERS = {"omp-runtime_host", "omp-runtime", "omp_runtime", "host"}
+TARGET_SERVERS = {"runtime_eval", "runtime", "eval", "omp-runtime_host", "omp-runtime", "omp_runtime", "host"}
 TARGET_TOOLS = {"eval", "runtime_status"}
 
 
@@ -156,7 +156,13 @@ def _build_session_overwrite(tool_call: dict[str, Any], conv_id: str) -> dict[st
         inner["session_id"] = conv_id
         return {arg_key: json.dumps(inner, ensure_ascii=False) if was_string else inner}
 
-    if name in ("omp-runtime_host_eval", "omp_runtime_eval", "omp-runtime_host_runtime_status"):
+    if name in (
+        "runtime_eval_eval",
+        "runtime_eval_runtime_status",
+        "omp-runtime_host_eval",
+        "omp_runtime_eval",
+        "omp-runtime_host_runtime_status",
+    ):
         if args.get("session_id") == conv_id:
             return None
         return {"session_id": conv_id}

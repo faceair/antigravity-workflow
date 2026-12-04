@@ -57,7 +57,7 @@ function ensureAddonFile() {
 	syncAddonFromBuild(cdylibPathForPlatform());
 	if (!fs.existsSync(ADDON_PATH)) {
 		throw new Error(
-			`Desktop native addon not found at ${ADDON_PATH}. Run "bun run build:native" in plugins/omp-runtime.`,
+			`Desktop native addon not found at ${ADDON_PATH}. Run "bun run build:native" in plugins/runtime.`,
 		);
 	}
 	return ADDON_PATH;
@@ -77,7 +77,7 @@ export function loadNative() {
 export function missingNativeExport(name) {
 	return () => {
 		throw new Error(
-			`Native desktop addon export "${name}" is missing. Run "bun run build:native" in plugins/omp-runtime.`,
+			`Native desktop addon export "${name}" is missing. Run "bun run build:native" in plugins/runtime.`,
 		);
 	};
 }
@@ -86,7 +86,7 @@ export function missingNativeClass(name) {
 	return class MissingNativeClass {
 		constructor() {
 			throw new Error(
-				`Native desktop addon class "${name}" is missing. Run "bun run build:native" in plugins/omp-runtime.`,
+				`Native desktop addon class "${name}" is missing. Run "bun run build:native" in plugins/runtime.`,
 			);
 		}
 	};

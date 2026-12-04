@@ -94,8 +94,8 @@ if [[ "$SKIP_OMP_RUNTIME" -eq 1 ]]; then
 elif [[ -z "$BUN_BIN" || -z "$CARGO_BIN" ]]; then
   echo "Warning: skipping omp-runtime build because bun (${BUN_BIN:-missing}) or cargo (${CARGO_BIN:-missing}) was not found." >&2
 else
-  echo "Building omp-runtime (native desktop addon + Chrome Relay extension) ..."
-  OMP_SRC="$REPO_DIR/plugins/omp-runtime"
+  echo "Building runtime plugin (native desktop addon + Chrome Relay extension) ..."
+  OMP_SRC="$REPO_DIR/plugins/runtime"
   (
     cd "$OMP_SRC"
     "$BUN_BIN" install --offline >/dev/null 2>&1 || "$BUN_BIN" install
@@ -111,8 +111,13 @@ else
     "$BUN_BIN" scripts/build-relay-extension.ts
   )
 
-  echo "Installing omp-runtime plugin to $PLUGINS_DIR/omp-runtime ..."
-  mkdir -p "$PLUGINS_DIR/omp-runtime"
+  # Remove legacy omp-runtime plugin directory if present so Antigravity does not load duplicate MCP servers.
+  if [[ -d "$PLUGINS_DIR/omp-runtime" ]]; then
+    rm -rf "$PLUGINS_DIR/omp-runtime"
+  fi
+
+  echo "Installing runtime plugin to $PLUGINS_DIR/runtime ..."
+  mkdir -p "$PLUGINS_DIR/runtime"
   rsync -a --delete \
     --exclude='__pycache__' \
     --exclude='*.pyc' \
@@ -125,13 +130,13 @@ else
     --exclude='native/Cargo.lock' \
     --exclude='native/build.rs' \
     --exclude='browser-relay-extension/src' \
-    "$OMP_SRC/" "$PLUGINS_DIR/omp-runtime/"
+    "$OMP_SRC/" "$PLUGINS_DIR/runtime/"
 
-  cp -f "$REPO_DIR/THIRD-PARTY-NOTICES.md" "$PLUGINS_DIR/omp-runtime/THIRD-PARTY-NOTICES.md"
-  find "$PLUGINS_DIR/omp-runtime" -name '*.py' -exec chmod +x {} +
-  chmod +x "$PLUGINS_DIR/omp-runtime/src/mcp-server.ts"
+  cp -f "$REPO_DIR/THIRD-PARTY-NOTICES.md" "$PLUGINS_DIR/runtime/THIRD-PARTY-NOTICES.md"
+  find "$PLUGINS_DIR/runtime" -name '*.py' -exec chmod +x {} +
+  chmod +x "$PLUGINS_DIR/runtime/src/mcp-server.ts"
   (
-    cd "$PLUGINS_DIR/omp-runtime"
+    cd "$PLUGINS_DIR/runtime"
     "$BUN_BIN" install --offline --production >/dev/null 2>&1 || "$BUN_BIN" install --production
   )
   OMP_RUNTIME_INSTALLED=1
@@ -139,7 +144,7 @@ else
   if [[ "$WITH_BROWSER_RELAY" -eq 1 ]]; then
     echo "Registering Chrome Relay Native Messaging host ..."
     (
-      cd "$PLUGINS_DIR/omp-runtime"
+      cd "$PLUGINS_DIR/runtime"
       "$BUN_BIN" -e '
         import { installBrowserRelay } from "./src/browser/relay/install.ts";
         const stateDir = process.env.OMP_RUNTIME_STATE_DIR || `${process.env.HOME}/.gemini/omp-runtime`;
@@ -182,7 +187,7 @@ echo "  - $PLUGINS_DIR/workflow"
 echo "  - $PLUGINS_DIR/memory"
 echo "  - $PLUGINS_DIR/learned-skills"
 if [[ "$OMP_RUNTIME_INSTALLED" -eq 1 ]]; then
-  echo "  - $PLUGINS_DIR/omp-runtime"
+  echo "  - $PLUGINS_DIR/runtime"
 fi
 echo ""
 echo "Notes:"

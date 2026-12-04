@@ -1,6 +1,6 @@
 # Third-Party Notices
 
-`plugins/omp-runtime` incorporates and adapts portions of **oh-my-pi** (`@oh-my-pi/pi-coding-agent`, `@oh-my-pi/pi-natives`, and `@oh-my-pi/browser-relay`, https://github.com/can1357/oh-my-pi), distributed under the MIT License:
+`plugins/runtime` incorporates and adapts portions of **oh-my-pi** (`@oh-my-pi/pi-coding-agent`, `@oh-my-pi/pi-natives`, and `@oh-my-pi/browser-relay`, https://github.com/can1357/oh-my-pi), distributed under the MIT License:
 
 ```text
 MIT License

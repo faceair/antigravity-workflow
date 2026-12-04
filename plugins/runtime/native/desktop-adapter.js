@@ -37,7 +37,7 @@ export function adaptDesktopSession(NativeDesktopSession) {
 	return class UnsupportedDesktopSession {
 		constructor() {
 			throw new Error(
-				`Unsupported: desktop native addon is outdated (missing ${missing.join(", ")}). Run "bun run build:native" in plugins/omp-runtime.`,
+				`Unsupported: desktop native addon is outdated (missing ${missing.join(", ")}). Run "bun run build:native" in plugins/runtime.`,
 			);
 		}
 	};

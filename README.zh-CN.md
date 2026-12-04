@@ -2,7 +2,7 @@
 
 [English](./README.md) | **简体中文**
 
-一套面向 [Antigravity](https://antigravity.google) 的自建工程插件组合，包含 **工程工作流与独立只读 Reviewer (`workflow`)**、**跨会话记忆与自学习 (`memory`)**、**自动技能隔离容器 (`learned-skills`)** 以及 **常驻双语言 Eval + 真实 Chrome Relay + 原生桌面控制运行时 (`omp-runtime`)**。
+一套面向 [Antigravity](https://antigravity.google) 的自建工程插件组合，包含 **工程工作流与独立只读 Reviewer (`workflow`)**、**跨会话记忆与自学习 (`memory`)**、**自动技能隔离容器 (`learned-skills`)** 以及 **常驻双语言 Eval + 真实 Chrome Relay + 原生桌面控制运行时 (`runtime`)**。
 
 > [!NOTE]
 > 本仓库仅包含插件本体、安装脚本与定时任务模板，**不携带任何个人记忆数据 (`~/.gemini/memory`) 或已学习的技能 (`learned-skills/skills/*`)**，开箱即用、从零积累你自己的知识库。
@@ -31,7 +31,7 @@ flowchart LR
 | **`workflow`** | 工程规范规则 + 独立只读 Codex Reviewer MCP + 未完成步骤防早停 Hook | 让 Agent 遵循第一性原理开发与验证；重大改动前自动拉起独立只读的 Codex 进行设计/代码/排障审查；清单没做完时阻止提前停工。 |
 | **`memory`** | 会话首轮记忆注入 + 回合末 Auto-Learn 捕获 + `learn`/`manage_skill` MCP + 维护技能 | 自动记住项目架构、环境坑点与个人偏好；复杂任务结束后自动提炼可复用的排障/运维 playbook；支持离线定期蒸馏与去噪。 |
 | **`learned-skills`** | 自动托管技能的独立空壳插件 | 与你手写或安装的第三方技能（`~/.agents/skills` 等）物理隔离，避免自动生成的技能污染手写库，并可一键整体开关。 |
-| **`omp-runtime`** | 常驻 JS/Py `eval` 内核 + Chrome Relay 扩展桥接 (`browser`) + 原生桌面控制 (`computer`) | 按对话保留内存变量的 JS/Python 脚本环境；免重启接管你已登录的真实 Chrome 标签页；后台不抢焦点操作原生桌面窗口、无障碍树（AX）与截图。 |
+| **`runtime`** | 常驻 JS/Py `eval` 内核 + Chrome Relay 扩展桥接 (`browser`) + 原生桌面控制 (`computer`) | 按对话保留内存变量的 JS/Python 脚本环境；免重启接管你已登录的真实 Chrome 标签页；后台不抢焦点操作原生桌面窗口、无障碍树（AX）与截图。 |
 
 ---
 
@@ -67,7 +67,7 @@ flowchart LR
 - 仅包含 `plugin.json` 和一个空的 `skills/` 目录。
 - 所有通过 `manage_skill` 自动生成的技能都会落盘到 `~/.gemini/config/plugins/learned-skills/skills/<skill-name>/SKILL.md`，Antigravity 会自动发现并加载它们。
 
-### 4. `omp-runtime`（Eval, Browser Relay & Computer Use）
+### 4. `runtime`（Eval, Browser Relay & Computer Use — MCP 服务 `runtime_eval`）
 
 - **常驻双语言 `eval` 内核（`src/eval/`）**
   - 按 `conversationId` 隔离保留 **Bun Worker VM (`js`)** 与 **常驻 `asyncio` Python 内核 (`py`)**，支持跨调用保留内存变量、顶层 `await`、`%load`、`%pip install` / `%bun add`、`read`/`write` 以及原生多模态图片块回传。
@@ -87,7 +87,7 @@ flowchart LR
 
 1. **Antigravity**（支持 `~/.gemini/config/plugins/` 插件与 `sidecars/` 定时自动化）。
 2. **Python 3.9+**（所有 Hook 与基础 MCP 脚本均使用标准库，零第三方依赖）。
-3. **Bun + Rust (`cargo`)**（仅编译安装 `omp-runtime` 需要；若机器未安装或传入 `--skip-omp-runtime`，安装脚本会自动跳过 `omp-runtime`，不影响其余插件）。
+3. **Bun + Rust (`cargo`)**（仅编译安装 `runtime` 需要；若机器未安装或传入 `--skip-omp-runtime`，安装脚本会自动跳过 `runtime`，不影响其余插件）。
 4. **Codex CLI**（仅 `workflow` 的 Reviewer MCP 需要）：确保已安装 `codex` 并完成登录认证（默认自动查找 `PATH`、`~/.local/bin/codex`、`/opt/homebrew/bin/codex`）。如果暂不使用 Reviewer，也可以先装好插件，需要时再配置。
 
 ### 快速安装
@@ -96,7 +96,7 @@ flowchart LR
 git clone https://github.com/faceair/antigravity-workflow.git
 cd antigravity-workflow
 
-# 安装全部插件（workflow / memory / learned-skills / omp-runtime）
+# 安装全部插件（workflow / memory / learned-skills / runtime）
 ./install.sh
 
 # 同时部署 Chrome Relay 扩展并注册 Native Messaging Host（之后在 chrome://extensions 加载 ~/.gemini/omp-runtime/browser-relay/extension）
@@ -235,7 +235,7 @@ cd antigravity-workflow
     ├── learned-skills/                       # Auto-Learn 自动技能隔离容器（空壳）
     │   ├── plugin.json
     │   └── skills/.gitkeep
-    └── omp-runtime/                          # 常驻 JS/Py Eval + Chrome Relay + 原生桌面控制运行时
+    └── runtime/                              # 常驻 JS/Py Eval + Chrome Relay + 原生桌面控制运行时
         ├── plugin.json
         ├── hooks.json
         ├── mcp_config.json

@@ -10,7 +10,7 @@ import * as readline from "node:readline";
 import { isRecord, ToolAbortError, ToolError, type ToolResult } from "./contracts";
 import { RuntimeSessionRouter } from "./session-router";
 
-const SERVER_NAME = "omp-runtime";
+const SERVER_NAME = "runtime_eval";
 const SERVER_VERSION = "1.0.0";
 const MAX_WAIT_SLICE_SEC = 150;
 const DEFAULT_WAIT_SLICE_SEC = 120;

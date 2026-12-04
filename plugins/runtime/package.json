@@ -1,5 +1,5 @@
 {
-  "name": "@antigravity-workflow/omp-runtime",
+  "name": "@antigravity-workflow/runtime",
   "version": "1.0.0",
   "private": true,
   "type": "module",

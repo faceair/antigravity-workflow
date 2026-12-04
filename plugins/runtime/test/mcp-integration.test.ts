@@ -96,7 +96,7 @@ describe("OmpMcpServer + lifecycle hooks integration", () => {
 					id: "call-a",
 					name: "call_mcp_tool",
 					args: {
-						ServerName: "omp-runtime_host",
+						ServerName: "runtime_eval",
 						ToolName: "eval",
 						Arguments: JSON.stringify({ language: "js", code: "globalThis.tag = 'A'; (await read('marker.txt')).trim()" }),
 					},
@@ -119,7 +119,7 @@ describe("OmpMcpServer + lifecycle hooks integration", () => {
 					id: "call-b",
 					name: "call_mcp_tool",
 					args: {
-						ServerName: "omp-runtime_host",
+						ServerName: "runtime_eval",
 						ToolName: "eval",
 						Arguments: { language: "js", code: "globalThis.tag = 'B'; (await read('marker.txt')).trim()" },
 					},
@@ -270,7 +270,7 @@ describe("OmpMcpServer + lifecycle hooks integration", () => {
 					id: "call-spoof",
 					name: "call_mcp_tool",
 					args: {
-						ServerName: "omp-runtime_host",
+						ServerName: "runtime_eval",
 						ToolName: "eval",
 						Arguments: { language: "js", code: "1 + 1", session_id: "conv-victim" },
 					},

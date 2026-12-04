@@ -1,5 +1,5 @@
 {
-  "omp-runtime-lifecycle": {
+  "runtime-lifecycle": {
     "PreInvocation": [
       {
         "type": "command",
