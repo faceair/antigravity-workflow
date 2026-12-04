@@ -34,7 +34,7 @@ flowchart LR
 
 | 插件 | 核心组件 | 解决的问题 |
 | :--- | :--- | :--- |
-| **`workflow`** | 顶层工程规则 Hook + `worker` 子 Agent + 只读 Codex Reviewer MCP + 防早停 Hook | 约束第一性原理设计与最小充分验证；实现后强制子 Agent 自审再过独立只读 Codex 门禁；清单未清时阻止提前结束。 |
+| **`workflow`** | 顶层工程规则 Hook + `worker` 子 Agent + 只读 Codex Reviewer MCP + 防早停 Hook | 约束第一性原理设计与最小充分验证；子 Agent 改完代码独立自审，重大改动前再过只读 Codex 门禁；清单未清时阻止提前结束。 |
 | **`memory`** | 首轮记忆注入 + 回合末 Auto-Learn + `learn`/`manage_skill` MCP + 离线维护技能 | 首轮自动回忆项目架构、踩坑记录与偏好；复杂任务结束后自动提炼长期经验与 playbook；离线定期蒸馏去噪。 |
 | **`learned-skills`** | 自动托管技能空壳容器（`skills/`） | 与手写/第三方技能（`~/.agents/skills` 等）物理隔离，支持独立审计、合并或一键开关。 |
 | **`runtime`** | 常驻 Py/JS `eval` 内核 + Chrome Relay (`browser`) + 原生桌面控制 (`computer`) + 生命周期 Hook | 按对话保留内存变量与句柄；免重启接管已登录的真实 Chrome 标签页；通过系统无障碍树（AX）、原生菜单栏与截图操控桌面应用。 |
@@ -48,7 +48,7 @@ flowchart LR
 - **顶层工程规则（`hooks/inject_workflow.py` + `prompts/workflow_rules.md`）**
   - 仅在顶层用户会话首轮（`invocationNum == 0`）注入，避免重复注入子 Agent。覆盖第一性原理设计、实证探针、彻底切换、最小充分验证与 Reviewer 门禁。
 - **独立编码子 Agent（`agents/worker.md`）**
-  - 严格隔离工具权限（`read_file`、`edit_file`、`write_file`、`run_command`、`manage_task`、`search_web`），用于并发调研、按文件租约并行实现，并在送交 `reviewer` 前执行独立的自审回合（Pre-Review）。
+  - 严格隔离工具权限（`read_file`、`edit_file`、`write_file`、`run_command`、`manage_task`、`search_web`），用于并发调研、按文件租约并行实现，以及实现后的独立自审回合（Post-Impl Self-Review，独立于是否触发 `reviewer`）。
 - **独立只读 Reviewer MCP（`mcp/reviewer_server.py` + `mcp/reviewer_prompt.md`）**
   - 零第三方依赖的 Python stdio MCP 服务，暴露 `reviewer_start`、`reviewer_start_batch`（单次并发最多 6 个子系统/风险维度）、`reviewer_resume` 与 `reviewer_wait`（120s 同步快路径 + 轮询，绕开 Antigravity 3 分钟 MCP 超时限制）。
   - 通过 `codex exec -s read-only` 运行，关闭 Codex 宿主配置/记忆/插件/hooks，并直接从 `transcript.jsonl` 提取最近用户原始发言（`<user_history>`）核对真实意图。

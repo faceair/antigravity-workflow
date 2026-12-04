@@ -21,7 +21,7 @@ A self-hosted suite of engineering plugins for [Antigravity](https://antigravity
 ```mermaid
 flowchart LR
     A["New Session<br/>PreInvocation Hooks"] -->|Project memory + workflow rules| B["Main Agent<br/>workflow + runtime_eval"]
-    B -->|Scoped slices + Pre-Review| W["Worker Subagent<br/>agents/worker.md"]
+    B -->|Scoped slices + Post-Impl Self-Review| W["Worker Subagent<br/>agents/worker.md"]
     B -->|Design / Pre-Delivery Gate| C["Read-Only Codex Reviewer<br/>reviewer_start / batch / resume"]
     C -->|P0-P1 Findings| B
     B -->|Attempt to Stop| D["Stop Hook 1<br/>Unfinished-Steps Guard"]
@@ -34,7 +34,7 @@ flowchart LR
 
 | Plugin | Components | What It Does |
 | :--- | :--- | :--- |
-| **`workflow`** | Top-level workflow rules hook + `worker` subagent + Read-only Codex Reviewer MCP + Unfinished-steps Stop hook | Enforces first-principles design, subagent pre-review, and minimal-sound verification; invokes an isolated read-only Codex reviewer before major deliveries; blocks premature stops while `update_steps` items remain unfinished. |
+| **`workflow`** | Top-level workflow rules hook + `worker` subagent + Read-only Codex Reviewer MCP + Unfinished-steps Stop hook | Enforces first-principles design, post-impl self-review, and minimal-sound verification; invokes an isolated read-only Codex reviewer before major deliveries; blocks premature stops while `update_steps` items remain unfinished. |
 | **`memory`** | Session-start memory injection + Auto-Learn Stop hook + `learn`/`manage_skill` MCP + Maintenance skills | Recalls project architecture, pitfalls, and preferences on turn 1; captures durable lessons and repeatable playbooks after substantive turns; distills and prunes memory offline. |
 | **`learned-skills`** | Empty container plugin (`skills/`) | Physically isolates auto-generated skills from hand-authored/third-party skills (`~/.agents/skills`, etc.) so they can be audited, merged, or toggled as one unit. |
 | **`runtime`** | Retained Py/JS `eval` kernels + Chrome Relay `browser` prelude + Native desktop `computer` prelude + Lifecycle hook | Keeps variables, imports, and handles alive per conversation; drives real logged-in Chrome tabs without restarting Chrome; automates native desktop apps via OS Accessibility (`AX`), native menus, and screenshots. |
@@ -48,7 +48,7 @@ flowchart LR
 - **Top-Level Engineering Rules (`hooks/inject_workflow.py` + `prompts/workflow_rules.md`)**
   - Injected on turn 0 of top-level user sessions only (avoiding prompt bloat inside subagents). Covers first-principles design, empirical probing, clean cutovers, cheapest sound verification, and the reviewer gate.
 - **Scoped Coding Worker (`agents/worker.md`)**
-  - Tool-isolated subagent (`read_file`, `edit_file`, `write_file`, `run_command`, `manage_task`, `search_web`) for parallel investigation, file-leased implementation slices, and a dedicated self pre-review turn before `reviewer`.
+  - Tool-isolated subagent (`read_file`, `edit_file`, `write_file`, `run_command`, `manage_task`, `search_web`) for parallel investigation, file-leased implementation slices, and a dedicated post-impl self-review turn (independent of whether `reviewer` runs).
 - **Independent Read-Only Reviewer MCP (`mcp/reviewer_server.py` + `mcp/reviewer_prompt.md`)**
   - Zero-dependency Python stdio MCP server exposing `reviewer_start`, `reviewer_start_batch` (up to 6 concurrent subsystem/risk slices), `reviewer_resume`, and `reviewer_wait` (120s sync fast-path + polling to bypass Antigravity's 3-minute MCP call limit).
   - Runs `codex exec -s read-only` with host configs/memories/plugins/hooks disabled and extracts recent raw user turns (`<user_history>`) from `transcript.jsonl` to independently verify intent.
@@ -168,7 +168,7 @@ Edit `env` in `~/.gemini/config/plugins/workflow/mcp_config.json`:
 Most capabilities activate **automatically**:
 
 - **Engineering & Reviews (`workflow`)**
-  - Open any project: workflow rules guide design, parallel `worker` delegation, self pre-review, and verification.
+  - Open any project: workflow rules guide design, parallel `worker` delegation, post-impl self-review, and verification.
   - Use `reviewer_start(mode="design")` for architecture trade-offs, `reviewer_start` / `reviewer_start_batch` + `reviewer_resume` before shipping multi-file/high-risk changes, and `reviewer_start(mode="triage")` when stuck on a bug.
 - **Memory & Skills (`memory` + `learned-skills`)**
   - Turn 1 automatically injects project summary, global preferences, and recent `learned.md` lessons; substantive turns trigger Auto-Learn on stop.
