@@ -439,10 +439,7 @@ export function createComputerPrelude(
 			const controller = getOrCreateController(context.session);
 			return await invokeComputer(context.session, controller, parsed, context);
 		},
-		onTurnStart(sessionId: string, options?: { acknowledgeEscape?: boolean; beginTurn?: boolean }): void {
-			if (options?.acknowledgeEscape !== false) {
-				resumeComputerUseForOwner(sessionId);
-			}
+		onTurnStart(sessionId: string, options?: { beginTurn?: boolean }): void {
 			if (options?.beginTurn !== false) {
 				beginComputerTurnForOwner(sessionId);
 			}

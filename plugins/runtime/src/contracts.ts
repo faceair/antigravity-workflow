@@ -64,7 +64,7 @@ export interface EvalPrelude {
 	status?(parameters: unknown, result: ToolResult): string | undefined;
 	onTurnStart?(
 		sessionId: string,
-		options?: { acknowledgeEscape?: boolean; beginTurn?: boolean },
+		options?: { beginTurn?: boolean },
 	): Promise<void> | void;
 	onTurnEnd?(sessionId: string): Promise<void> | void;
 	disposeSession?(sessionId: string): Promise<void> | void;

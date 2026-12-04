@@ -60,36 +60,6 @@ def _atomic_write_json(path: Path, data: dict[str, Any]) -> None:
         pass
 
 
-def _latest_user_step_index(transcript_path: Any) -> int | None:
-    """Return a monotonic integer marker for the latest explicit USER_INPUT step, or None if unavailable."""
-    if not isinstance(transcript_path, str) or not transcript_path.strip():
-        return None
-    p = Path(transcript_path.strip())
-    if not p.is_file():
-        return None
-    try:
-        latest: int | None = None
-        with p.open("r", encoding="utf-8", errors="replace") as f:
-            for line in f:
-                raw = line.strip()
-                if not raw:
-                    continue
-                try:
-                    obj = json.loads(raw)
-                except json.JSONDecodeError:
-                    continue
-                if not isinstance(obj, dict):
-                    continue
-                if obj.get("type") == "USER_INPUT" and obj.get("source") in (None, "USER_EXPLICIT"):
-                    step_idx = obj.get("step_index")
-                    if isinstance(step_idx, int) and not isinstance(step_idx, bool):
-                        if latest is None or step_idx > latest:
-                            latest = step_idx
-        return latest
-    except OSError:
-        return None
-
-
 def _resolve_cwd_and_model(payload: dict[str, Any]) -> tuple[str, str]:
     cwd = str(payload.get("cwd") or "").strip()
     if not cwd:
@@ -186,19 +156,9 @@ def main() -> None:
     snap_path = _state_dir() / "sessions" / f"{_safe_session_key(conv_id)}.json"
     prev = _read_prev_snapshot(snap_path)
     cwd, model_name = _resolve_cwd_and_model(payload)
-    raw_prev_step = prev.get("lastUserStepIndex")
-    prev_step = raw_prev_step if isinstance(raw_prev_step, int) and not isinstance(raw_prev_step, bool) else None
 
     if event == "PreInvocation":
         prev_in_flight = bool(prev.get("turnInFlight"))
-        current_step = _latest_user_step_index(payload.get("transcriptPath"))
-
-        # Fail-closed: only clear a physical Esc lock when the host transcript proves a strictly
-        # newer explicit USER_INPUT step arrived since the last recorded user step.
-        acknowledge_escape = bool(
-            current_step is not None and prev_step is not None and current_step > prev_step
-        )
-        next_step = current_step if current_step is not None else prev_step
         begin_turn = not prev_in_flight
 
         snap = {
@@ -206,7 +166,6 @@ def main() -> None:
             "cwd": cwd or str(prev.get("cwd") or ""),
             "modelName": model_name,
             "turnInFlight": True,
-            "lastUserStepIndex": next_step,
             "updatedAt": time.time(),
         }
         _atomic_write_json(snap_path, snap)
@@ -216,7 +175,6 @@ def main() -> None:
                 "sessionId": conv_id,
                 "cwd": snap["cwd"],
                 "modelName": snap["modelName"],
-                "acknowledgeEscape": acknowledge_escape,
                 "beginTurn": begin_turn,
             }
         )
@@ -224,13 +182,11 @@ def main() -> None:
         return
 
     if event == "PreToolUse":
-        current_step = _latest_user_step_index(payload.get("transcriptPath"))
         snap = {
             "sessionId": conv_id,
             "cwd": cwd or str(prev.get("cwd") or ""),
             "modelName": model_name,
             "turnInFlight": True,
-            "lastUserStepIndex": current_step if current_step is not None else prev_step,
             "updatedAt": time.time(),
         }
         _atomic_write_json(snap_path, snap)
@@ -251,7 +207,6 @@ def main() -> None:
                 "cwd": cwd or str(prev.get("cwd") or ""),
                 "modelName": model_name,
                 "turnInFlight": False,
-                "lastUserStepIndex": prev_step,
                 "updatedAt": time.time(),
             }
             _atomic_write_json(snap_path, snap)

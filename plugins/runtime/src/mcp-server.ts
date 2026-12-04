@@ -205,7 +205,6 @@ export class OmpMcpServer {
 				sessionId,
 				cwd: typeof msg.cwd === "string" ? msg.cwd : undefined,
 				modelName: typeof msg.modelName === "string" ? msg.modelName : undefined,
-				acknowledgeEscape: msg.acknowledgeEscape === true,
 				beginTurn: typeof msg.beginTurn === "boolean" ? msg.beginTurn : undefined,
 			});
 		} else if (op === "turn_end") {

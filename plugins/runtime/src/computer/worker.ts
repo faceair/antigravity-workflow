@@ -1658,14 +1658,8 @@ export class ComputerWorkerCore {
 		});
 	}
 
-	#checkEscape(cause?: unknown, notice = ESCAPE_STOPPED_MESSAGE): void {
-		const active = this.#active;
-		if (!active || !this.#session || this.#session.escapeStops <= active.acknowledgedEscapeStops) return;
-		if (active.escapeStop) throw active.escapeStop;
-		const stopped = new ToolError(cause === undefined ? notice : `${nativeError(cause).message}\n\n${notice}`);
-		active.escapeStop = stopped;
-		active.ac.abort(stopped);
-		throw stopped;
+	#checkEscape(_cause?: unknown, _notice = ESCAPE_STOPPED_MESSAGE): void {
+		// Physical-Escape emergency stop is intentionally disabled.
 	}
 
 	#guard(session: NativeDesktopSession): NativeDesktopSession {

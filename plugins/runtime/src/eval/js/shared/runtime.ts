@@ -74,6 +74,7 @@ const PRELUDE_GLOBAL_KEYS = [
 	"wait",
 	"log",
 	"phase",
+	"cwd",
 	"read",
 	"write",
 	"env",

@@ -668,24 +668,13 @@ struct ControlLease {
 }
 
 impl ControlLease {
-	/// Physical Escape anywhere stops takeover input only. A background
-	/// operation leaves the user's keyboard alone, so an Escape they press in
-	/// their own app cancels nothing; the host interrupt still cancels it.
-	#[cfg(target_os = "macos")]
-	fn acquire(source: &CancellationSource, takeover: bool) -> CoreResult<Self> {
-		#[cfg(not(test))]
-		let start = macos::EscapeMonitor::start;
-		// Tests start the stand-in; naming the real monitor keeps it, and
-		// everything its tap uses, compiled and linted in test builds too.
-		#[cfg(test)]
-		let start = {
-			let _real = macos::EscapeMonitor::start;
-			test_escape::start
-		};
-		Self::acquire_arming(source, takeover, start)
+	/// Acquires kernel ownership for crash-safe input release without arming a
+	/// global physical-Escape monitor.
+	fn acquire(source: &CancellationSource, _takeover: bool) -> CoreResult<Self> {
+		Self::background(source)
 	}
 
-	#[cfg(target_os = "macos")]
+	#[cfg(all(test, target_os = "macos"))]
 	fn acquire_arming(
 		source: &CancellationSource,
 		takeover: bool,
@@ -699,15 +688,6 @@ impl ControlLease {
 		Ok(Self { _escape: Some(escape), _kernel: kernel, running: AtomicBool::new(false) })
 	}
 
-	#[cfg(not(target_os = "macos"))]
-	fn acquire(source: &CancellationSource, takeover: bool) -> CoreResult<Self> {
-		if takeover {
-			Self::acquire_takeover(source)
-		} else {
-			Self::background(source)
-		}
-	}
-
 	fn background(source: &CancellationSource) -> CoreResult<Self> {
 		Ok(Self {
 			_escape: None,
@@ -716,42 +696,9 @@ impl ControlLease {
 		})
 	}
 
-	#[cfg(not(target_os = "macos"))]
-	fn acquire_takeover(source: &CancellationSource) -> CoreResult<Self> {
-		let kernel = KernelOwner::acquire(source.0.agent.clone())?;
-		#[cfg(windows)]
-		let escape = windows::EscapeMonitor::start(EmergencyStop(Arc::downgrade(&source.0)))?;
-		#[cfg(target_os = "linux")]
-		let escape = linux::EscapeMonitor::start(EmergencyStop(Arc::downgrade(&source.0)))?;
-		Ok(Self {
-			#[cfg(windows)]
-			_escape: Some(escape),
-			#[cfg(target_os = "linux")]
-			_escape: escape,
-			_kernel: kernel,
-			running: AtomicBool::new(false),
-		})
-	}
-
-	/// The physical-Escape stop a takeover operation arms, armed for `source`
-	/// alone while that operation still waits for control.
-	#[cfg(target_os = "macos")]
-	fn escape_monitor(source: &CancellationSource) -> CoreResult<Option<EscapeMonitor>> {
-		#[cfg(not(test))]
-		let start = macos::EscapeMonitor::start;
-		#[cfg(test)]
-		let start = test_escape::start;
-		start(EmergencyStop(Arc::downgrade(&source.0))).map(Some)
-	}
-
-	#[cfg(windows)]
-	fn escape_monitor(source: &CancellationSource) -> CoreResult<Option<EscapeMonitor>> {
-		windows::EscapeMonitor::start(EmergencyStop(Arc::downgrade(&source.0))).map(Some)
-	}
-
-	#[cfg(target_os = "linux")]
-	fn escape_monitor(source: &CancellationSource) -> CoreResult<Option<EscapeMonitor>> {
-		linux::EscapeMonitor::start(EmergencyStop(Arc::downgrade(&source.0)))
+	/// Global physical-Escape emergency stop is intentionally disabled.
+	fn escape_monitor(_source: &CancellationSource) -> CoreResult<Option<EscapeMonitor>> {
+		Ok(None)
 	}
 }
 

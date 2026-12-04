@@ -311,137 +311,19 @@ describe("OmpMcpServer + lifecycle hooks integration", () => {
 			await freshRouter.disposeAll();
 		}
 
-		// 4. Zero-based invocationNum + transcript USER_INPUT step index governs Esc acknowledgement fail-closed
-		const escStateDir = fs.mkdtempSync(path.join(os.tmpdir(), "omp-mcp-esc-"));
-		const transcriptFile = path.join(escStateDir, "transcript.jsonl");
-		fs.writeFileSync(
-			transcriptFile,
-			JSON.stringify({ step_index: 0, source: "USER_EXPLICIT", type: "USER_INPUT", content: "Open app" }) + "\n",
-			"utf8",
-		);
-		const escRouter = new RuntimeSessionRouter({ stateDir: escStateDir, pluginRoot: PLUGIN_ROOT });
-		const ackLog: boolean[] = [];
-		const origOnTurnStart = escRouter.computerPrelude.onTurnStart?.bind(escRouter.computerPrelude);
-		escRouter.computerPrelude.onTurnStart = (sid, opts) => {
-			ackLog.push(opts?.acknowledgeEscape !== false);
-			return origOnTurnStart?.(sid, opts);
-		};
-		const escServer = new OmpMcpServer({ router: escRouter, defaultWaitSliceSec: 0.25 });
-		escServer.startControlSocket();
-		try {
-			// Invocation 0 of Turn 1 (zero-based)
-			await runHook(
-				{
-					hookEventName: "PreInvocation",
-					conversationId: "conv-esc",
-					cwd: workspaceA,
-					modelName: "claude-sonnet-4-5",
-					lastUserInput: "Open app",
-					transcriptPath: transcriptFile,
-					invocationNum: 0,
-				},
-				escStateDir,
-			);
-			await Bun.sleep(40);
-			// First eval activates session (hydrates display turn ONLY, acknowledgeEscape === false)
-			await escServer.handleCallTool("eval", {
-				language: "js",
-				code: "1 + 1",
-				session_id: "conv-esc",
-			});
-			expect(ackLog).toEqual([false]);
-
-			// Invocation 1 of the SAME Turn 1 (after user pressed Esc during tool execution)
-			await runHook(
-				{
-					hookEventName: "PreInvocation",
-					conversationId: "conv-esc",
-					cwd: workspaceA,
-					modelName: "claude-sonnet-4-5",
-					lastUserInput: "Open app",
-					transcriptPath: transcriptFile,
-					invocationNum: 1,
-				},
-				escStateDir,
-			);
-			await Bun.sleep(40);
-			expect(ackLog).toEqual([false]);
-
-			// Turn 1 ends; background wakeup WITHOUT transcriptPath (same old prompt) preserves Esc lock (false)
-			await runHook(
-				{
-					hookEventName: "Stop",
-					conversationId: "conv-esc",
-					fullyIdle: true,
-					terminationReason: "NO_TOOL_CALL",
-				},
-				escStateDir,
-			);
-			await Bun.sleep(40);
-			await runHook(
-				{
-					hookEventName: "PreInvocation",
-					conversationId: "conv-esc",
-					cwd: workspaceA,
-					modelName: "claude-sonnet-4-5",
-					lastUserInput: "Open app",
-					invocationNum: 0,
-				},
-				escStateDir,
-			);
-			await Bun.sleep(40);
-			expect(ackLog).toEqual([false, false]);
-
-			// Background wakeup ends; user sends a new message (step_index: 4) at invocationNum: 0 -> acknowledges Esc!
-			await runHook(
-				{
-					hookEventName: "Stop",
-					conversationId: "conv-esc",
-					fullyIdle: true,
-					terminationReason: "NO_TOOL_CALL",
-				},
-				escStateDir,
-			);
-			await Bun.sleep(40);
-			fs.appendFileSync(
-				transcriptFile,
-				JSON.stringify({ step_index: 4, source: "USER_EXPLICIT", type: "USER_INPUT", content: "Open app" }) + "\n",
-				"utf8",
-			);
-			await runHook(
-				{
-					hookEventName: "PreInvocation",
-					conversationId: "conv-esc",
-					cwd: workspaceA,
-					modelName: "claude-sonnet-4-5",
-					lastUserInput: "Open app",
-					transcriptPath: transcriptFile,
-					invocationNum: 0,
-				},
-				escStateDir,
-			);
-			await Bun.sleep(40);
-			expect(ackLog).toEqual([false, false, true]);
-
-			// Subsequent invocationNum: 1 of Turn 2 sees marker 4 already recorded -> does NOT re-acknowledge Esc
-			await runHook(
-				{
-					hookEventName: "PreInvocation",
-					conversationId: "conv-esc",
-					cwd: workspaceA,
-					modelName: "claude-sonnet-4-5",
-					lastUserInput: "Open app",
-					transcriptPath: transcriptFile,
-					invocationNum: 1,
-				},
-				escStateDir,
-			);
-			await Bun.sleep(40);
-			expect(ackLog).toEqual([false, false, true]);
-		} finally {
-			await escServer.close();
-			fs.rmSync(escStateDir, { recursive: true, force: true });
-		}
+		// 4. JS eval exposes session cwd() matching the active workspace even when the worker thread's process.cwd() differs
+		fs.writeFileSync(path.join(workspaceA, "cwd-check.txt"), "workspace-a-ok", "utf8");
+		const cwdRes = await server1.handleCallTool("eval", {
+			language: "js",
+			code: "const p = require('node:path').join(cwd(), 'cwd-check.txt'); return JSON.stringify({ sessionCwd: cwd(), content: fs.readFileSync(p, 'utf8') });",
+			cwd: workspaceA,
+			session_id: "conv-js-cwd",
+		});
+		expect(cwdRes.isError).not.toBe(true);
+		const cwdText = cwdRes.content.map(c => ("text" in c ? c.text : "")).join("\n");
+		const cwdParsed = JSON.parse(cwdText.trim().replace(/^'|'$/g, "")) as { sessionCwd: string; content: string };
+		expect(cwdParsed.sessionCwd).toBe(workspaceA);
+		expect(cwdParsed.content).toBe("workspace-a-ok");
 	});
 
 	test("first-call prelude guide attaches once per session on first browser/computer use and resets on closeSession", async () => {
@@ -506,7 +388,6 @@ describe("OmpMcpServer + lifecycle hooks integration", () => {
 				env: {
 					...process.env,
 					OMP_RUNTIME_STATE_DIR: eofStateDir,
-					OMP_RUNTIME_NO_DIALOG: "1",
 				},
 				stdin: "pipe",
 				stdout: "pipe",

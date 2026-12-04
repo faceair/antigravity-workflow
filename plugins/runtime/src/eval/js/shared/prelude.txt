@@ -38,6 +38,7 @@ if (!globalThis.__omp_js_prelude_loaded__) {
 	};
 	const callHelper = (name, ...args) => globalThis.__omp_helpers__[name](...args);
 
+	const cwd = () => callHelper("cwd");
 	const read = async (path, opts, ...rest) => {
 		const options = optionsArg("read", opts, rest, ["offset", "limit"], "{ offset, limit }");
 		return await callHelper("read", path, options);
@@ -119,6 +120,7 @@ if (!globalThis.__omp_js_prelude_loaded__) {
 
 	globalThis.console = consoleBridge;
 	globalThis.print = consoleBridge.log;
+	globalThis.cwd = cwd;
 	globalThis.read = read;
 	globalThis.write = write;
 	globalThis.env = env;

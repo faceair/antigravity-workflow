@@ -17,6 +17,7 @@ export interface HelperContext {
 }
 
 export interface HelperBundle {
+	cwd(): string;
 	read(rawPath: string, options?: HelperOptions): Promise<string>;
 	writeFile(rawPath: string, data: unknown): Promise<string>;
 	env(key?: string, value?: string): string | Record<string, string> | undefined;
@@ -28,6 +29,7 @@ const INTERNAL_URL_RE = /^([a-z][a-z0-9+.-]*):\/\/(.*)$/i;
 
 export function createHelpers(ctx: HelperContext): HelperBundle {
 	return {
+		cwd: () => ctx.cwd(),
 		read: async (rawPath, options = {}) => {
 			const filePath = resolveHelperPath(ctx, rawPath, "read");
 			const file = Bun.file(filePath);

@@ -730,35 +730,18 @@ print(json.dumps({
 		const escapeSvc = new EvalService({ preludes: [escapePrelude] });
 		services.push(escapeSvc);
 
-		// Simulate Escape pressed during/before native call
+		// 3. Physical Escape stop is disabled: even if native escapeStops increments, calls proceed normally
 		claudeEscapeRead.count = 1;
 		sm.setEscapeStops(1);
-		const firstAttempt = await escapeSvc.execute(
-			{ language: "js", code: `await computer.displays();` },
-			escapedSession,
-		);
-		expect(firstAttempt.isError).toBe(true);
-		expect(textOf(firstAttempt)).toContain("pressed Escape to stop computer use");
-
-		// Subsequent call is refused before touching worker
-		const refusedAttempt = await escapeSvc.execute(
-			{ language: "js", code: `await computer.displays();` },
-			escapedSession,
-		);
-		expect(refusedAttempt.isError).toBe(true);
-		expect(textOf(refusedAttempt)).toContain("Computer use is stopped for this turn");
-
-		// Next turn acknowledges Escape stop
-		escapePrelude.onTurnStart?.(escapedSession.sessionId);
-		const recoveredRes = await escapeSvc.execute(
+		const unblockedRes = await escapeSvc.execute(
 			{
 				language: "js",
 				code: `const d = await computer.displays(); d.length;`,
 			},
 			escapedSession,
 		);
-		expect(recoveredRes.isError).toBe(false);
-		expect(textOf(recoveredRes).trim()).toBe("1");
+		expect(unblockedRes.isError).toBe(false);
+		expect(textOf(unblockedRes).trim()).toBe("1");
 
 		// 4. disposeSession cleans up controller registration
 		const beforeCount = activeComputerOwnerCount();

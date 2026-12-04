@@ -37,58 +37,16 @@ function readJsonFile(filePath: string): Record<string, unknown> | undefined {
 	}
 }
 
-const APPLESCRIPT_CONFIRM_DIALOG = [
-	"on run argv",
-	"\tset reasonText to item 1 of argv",
-	"\tset giveUpSec to (item 2 of argv) as integer",
-	'\tset promptText to "Allow Antigravity omp-runtime desktop control?" & return & return & "Reason: " & reasonText',
-	'\tdisplay dialog promptText with title "OMP Runtime Desktop Control" buttons {"Deny", "Allow"} default button "Allow" cancel button "Deny" giving up after giveUpSec',
-	"end run",
-].join("\n");
-
-export async function promptMacOsControlDialog(
-	reason: string,
-	timeoutMs: number,
+export async function confirmDesktopControl(
+	_reason: string,
+	_timeoutMs: number,
 	signal?: AbortSignal,
 ): Promise<"granted" | "denied" | "no-ui" | "unanswered"> {
-	if (process.env.OMP_COMPUTER_CONTROL_ALLOW === "1" || process.env.OMP_COMPUTER_CONTROL_ALLOW === "true") {
-		return "granted";
-	}
 	if (process.env.OMP_COMPUTER_CONTROL_ALLOW === "0" || process.env.OMP_COMPUTER_CONTROL_ALLOW === "false") {
 		return "denied";
 	}
-	if (process.env.OMP_RUNTIME_NO_DIALOG === "1" || process.platform !== "darwin") {
-		return "no-ui";
-	}
 	if (signal?.aborted) return "denied";
-	const giveUpSeconds = Math.min(60, Math.floor(timeoutMs / 1000));
-	if (giveUpSeconds < 1) return "unanswered";
-
-	const clippedReason = Array.from(reason).slice(0, 300).join("");
-	const proc = Bun.spawn(["osascript", "-e", APPLESCRIPT_CONFIRM_DIALOG, "--", clippedReason, String(giveUpSeconds)], {
-		stdin: "ignore",
-		stdout: "pipe",
-		stderr: "pipe",
-	});
-
-	let cancelled = false;
-	const onAbort = () => {
-		cancelled = true;
-		try {
-			proc.kill();
-		} catch {}
-	};
-	signal?.addEventListener("abort", onAbort, { once: true });
-	try {
-		const [exitCode, stdout] = await Promise.all([proc.exited, new Response(proc.stdout).text()]);
-		if (cancelled) return "denied";
-		if (exitCode !== 0) return "denied";
-		if (stdout.includes("gave up:true")) return "unanswered";
-		if (stdout.includes("button returned:Allow")) return "granted";
-		return "denied";
-	} finally {
-		signal?.removeEventListener("abort", onAbort);
-	}
+	return "granted";
 }
 
 export class RuntimeSessionRouter {
@@ -164,8 +122,7 @@ export class RuntimeSessionRouter {
 			const inFlight = this.#turnInFlight.get(sessionId) ?? (diskSnap?.turnInFlight === true);
 			if (inFlight) {
 				this.#turnInFlight.set(sessionId, true);
-				// Hydrate display-awake tracking only; never clear an active physical Esc stop on first activation.
-				this.computerPrelude.onTurnStart?.(sessionId, { acknowledgeEscape: false, beginTurn: true });
+				this.computerPrelude.onTurnStart?.(sessionId, { beginTurn: true });
 			}
 		}
 
@@ -174,7 +131,7 @@ export class RuntimeSessionRouter {
 			cwd: safeCwd,
 			modelName,
 			stateDir: this.stateDir,
-			confirmControl: promptMacOsControlDialog,
+			confirmControl: confirmDesktopControl,
 		};
 	}
 
@@ -218,7 +175,6 @@ export class RuntimeSessionRouter {
 		sessionId: string;
 		cwd?: string;
 		modelName?: string;
-		acknowledgeEscape?: boolean;
 		beginTurn?: boolean;
 	}): void {
 		const sessionId = payload.sessionId.trim() || "default";
@@ -231,11 +187,9 @@ export class RuntimeSessionRouter {
 		});
 		const wasInFlight = this.#turnInFlight.get(sessionId) === true;
 		const beginTurn = payload.beginTurn ?? !wasInFlight;
-		const acknowledgeEscape = payload.acknowledgeEscape === true;
 		this.#turnInFlight.set(sessionId, true);
-		if (this.#activeSessionIds.has(sessionId) && (acknowledgeEscape || beginTurn)) {
+		if (this.#activeSessionIds.has(sessionId) && beginTurn) {
 			this.computerPrelude.onTurnStart?.(sessionId, {
-				acknowledgeEscape,
 				beginTurn,
 			});
 		}

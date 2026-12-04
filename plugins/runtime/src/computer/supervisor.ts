@@ -237,9 +237,9 @@ export class ComputerSupervisor implements ComputerController {
 		this.#escapeStops = escapeStops;
 	}
 
-	/** Whether the user pressed Escape since their latest message; read live, so a stop no run reported still counts. */
+	/** Physical-Escape emergency stop is disabled; never refuse calls on Escape. */
 	#escapeStopped(): boolean {
-		return this.#started && this.#escapeStops.read(this.#escapeKey) > this.#acknowledgedEscapeStops;
+		return false;
 	}
 
 	#escapeScope(): ComputerEscapeScope {

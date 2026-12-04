@@ -81,8 +81,8 @@ export function secureInputNotice(capabilities: DesktopCapabilities | undefined)
 	const holder = capabilities.secureInputApp ? `, held by \`${capabilities.secureInputApp}\`` : "";
 	return [
 		`Note: when this run ended macOS secure input was on${holder}: a password field has the keyboard, or a terminal's secure keyboard entry is on.`,
-		"- While it holds, macOS hides every key from omp, so the user's Escape does not stop takeover input and their typing does not stop a call with `UserIntervened`.",
-		"- Input is still delivered; `capabilities()` reports `secureInput` and `globalEscape: false` until it ends.",
+		"- While it holds, macOS hides every key from omp, so the user's typing does not stop a call with `UserIntervened`.",
+		"- Input is still delivered; `capabilities()` reports `secureInput: true` until it ends.",
 	].join("\n");
 }
 

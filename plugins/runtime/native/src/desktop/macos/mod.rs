@@ -102,8 +102,8 @@ impl Backend for MacosBackend {
 			menus: ax_trusted,
 			held_input: ax_trusted,
 			spaces: spaces::supported(),
-			// The Escape monitor sees no key at all while secure input holds.
-			global_escape: permission::listen_events() && !secure_input,
+			// Global physical-Escape emergency stop is intentionally disabled.
+			global_escape: false,
 			secure_input,
 			secure_input_app,
 			capture_permission: permission_label(capture_permission),
