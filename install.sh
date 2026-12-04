@@ -13,20 +13,20 @@ CRON_TZ_VALUE="${CRON_TZ:-Asia/Shanghai}"
 
 WITH_AUTOMATIONS=0
 FORCE_AUTOMATIONS=0
-SKIP_OMP_RUNTIME=0
+SKIP_RUNTIME=0
 WITH_BROWSER_RELAY=0
 
 usage() {
   cat <<EOF
 Usage: ./install.sh [OPTIONS]
 
-Install the workflow, memory, learned-skills, and omp-runtime Antigravity plugins into:
+Install the oh-my-antigravity plugins (workflow, memory, learned-skills, and runtime) into:
   $PLUGINS_DIR
 
 Options:
   --with-browser-relay  Also stage the unpacked Chrome Relay extension and register its
                         Native Messaging host (~/.gemini/omp-runtime/browser-relay/)
-  --skip-omp-runtime    Skip building and installing the omp-runtime plugin
+  --skip-runtime        Skip building and installing the runtime plugin
   --with-automations    Also install scheduled automation templates (memory-consolidate,
                         skills-maintain) into $SIDECARS_DIR
   --force-automations   Overwrite existing sidecar.json files when used with --with-automations
@@ -41,8 +41,8 @@ while [[ $# -gt 0 ]]; do
       WITH_BROWSER_RELAY=1
       shift
       ;;
-    --skip-omp-runtime)
-      SKIP_OMP_RUNTIME=1
+    --skip-runtime|--skip-omp-runtime)
+      SKIP_RUNTIME=1
       shift
       ;;
     --with-automations)
@@ -88,11 +88,11 @@ echo "Ensuring learned-skills plugin container (preserving any existing skills) 
 mkdir -p "$PLUGINS_DIR/learned-skills/skills"
 cp "$REPO_DIR/plugins/learned-skills/plugin.json" "$PLUGINS_DIR/learned-skills/plugin.json"
 
-OMP_RUNTIME_INSTALLED=0
-if [[ "$SKIP_OMP_RUNTIME" -eq 1 ]]; then
-  echo "Skipping omp-runtime (--skip-omp-runtime)."
+RUNTIME_INSTALLED=0
+if [[ "$SKIP_RUNTIME" -eq 1 ]]; then
+  echo "Skipping runtime (--skip-runtime)."
 elif [[ -z "$BUN_BIN" || -z "$CARGO_BIN" ]]; then
-  echo "Warning: skipping omp-runtime build because bun (${BUN_BIN:-missing}) or cargo (${CARGO_BIN:-missing}) was not found." >&2
+  echo "Warning: skipping runtime build because bun (${BUN_BIN:-missing}) or cargo (${CARGO_BIN:-missing}) was not found." >&2
 else
   echo "Building runtime plugin (native desktop addon + Chrome Relay extension) ..."
   OMP_SRC="$REPO_DIR/plugins/runtime"
@@ -139,7 +139,7 @@ else
     cd "$PLUGINS_DIR/runtime"
     "$BUN_BIN" install --offline --production >/dev/null 2>&1 || "$BUN_BIN" install --production
   )
-  OMP_RUNTIME_INSTALLED=1
+  RUNTIME_INSTALLED=1
 
   if [[ "$WITH_BROWSER_RELAY" -eq 1 ]]; then
     echo "Registering Chrome Relay Native Messaging host ..."
@@ -186,7 +186,7 @@ echo "Done! Installed plugins:"
 echo "  - $PLUGINS_DIR/workflow"
 echo "  - $PLUGINS_DIR/memory"
 echo "  - $PLUGINS_DIR/learned-skills"
-if [[ "$OMP_RUNTIME_INSTALLED" -eq 1 ]]; then
+if [[ "$RUNTIME_INSTALLED" -eq 1 ]]; then
   echo "  - $PLUGINS_DIR/runtime"
 fi
 echo ""
@@ -194,7 +194,7 @@ echo "Notes:"
 echo "  - Plugins load automatically in Antigravity on the next turn."
 echo "  - To customize the Codex reviewer model/effort/binary, edit:"
 echo "      $PLUGINS_DIR/workflow/mcp_config.json"
-if [[ "$OMP_RUNTIME_INSTALLED" -eq 1 && "$WITH_BROWSER_RELAY" -eq 0 ]]; then
+if [[ "$RUNTIME_INSTALLED" -eq 1 && "$WITH_BROWSER_RELAY" -eq 0 ]]; then
   echo "  - To set up the Chrome Relay extension for real-Chrome browser automation, run:"
   echo "      ./install.sh --with-browser-relay"
 fi

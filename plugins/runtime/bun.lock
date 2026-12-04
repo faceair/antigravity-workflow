@@ -3,7 +3,7 @@
   "configVersion": 1,
   "workspaces": {
     "": {
-      "name": "@antigravity-workflow/omp-runtime",
+      "name": "@oh-my-antigravity/runtime",
       "dependencies": {
         "puppeteer-core": "25.3.0",
       },
