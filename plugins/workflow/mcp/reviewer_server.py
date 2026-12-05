@@ -8,6 +8,7 @@ import json
 import os
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -82,14 +83,68 @@ WRITE_LOCK = threading.Lock()
 JOBS_LOCK = threading.Lock()
 
 
+def _terminate_proc(proc: subprocess.Popen[str]) -> None:
+    if proc.poll() is not None:
+        return
+    try:
+        if os.name != "nt":
+            os.killpg(proc.pid, signal.SIGTERM)
+        else:
+            proc.terminate()
+    except OSError:
+        pass
+
+
+def _kill_proc(proc: subprocess.Popen[str]) -> None:
+    if proc.poll() is not None:
+        return
+    try:
+        if os.name != "nt":
+            os.killpg(proc.pid, signal.SIGKILL)
+        else:
+            proc.kill()
+    except OSError:
+        pass
+
+
 @dataclass
 class ReviewJob:
     job_id: str
     kind: str
     started_at: float = field(default_factory=time.monotonic)
     done: threading.Event = field(default_factory=threading.Event)
+    cancelled: threading.Event = field(default_factory=threading.Event)
+    procs: set[subprocess.Popen[str]] = field(default_factory=set)
+    proc_lock: threading.Lock = field(default_factory=threading.Lock)
     result: dict[str, Any] | None = None
     error: Exception | None = None
+
+    def register_proc(self, proc: subprocess.Popen[str]) -> bool:
+        with self.proc_lock:
+            if self.cancelled.is_set():
+                _terminate_proc(proc)
+                return False
+            self.procs.add(proc)
+            return True
+
+    def unregister_proc(self, proc: subprocess.Popen[str]) -> None:
+        with self.proc_lock:
+            self.procs.discard(proc)
+
+    def cancel(self) -> int:
+        with self.proc_lock:
+            self.cancelled.set()
+            active = [p for p in self.procs if p.poll() is None]
+        for proc in active:
+            _terminate_proc(proc)
+        deadline = time.monotonic() + 1.5
+        for proc in active:
+            remaining = max(0.0, deadline - time.monotonic())
+            try:
+                proc.wait(timeout=remaining)
+            except subprocess.TimeoutExpired:
+                _kill_proc(proc)
+        return len(active)
 
 
 JOBS: dict[str, ReviewJob] = {}
@@ -97,7 +152,7 @@ JOBS: dict[str, ReviewJob] = {}
 
 def start_job(
     kind: str,
-    fn: Callable[[], dict[str, Any]],
+    fn: Callable[[ReviewJob], dict[str, Any]],
     *,
     wait: bool = False,
     wait_seconds: float | None = None,
@@ -110,7 +165,7 @@ def start_job(
 
     def _runner() -> None:
         try:
-            job.result = fn()
+            job.result = fn(job)
         except Exception as exc:
             job.error = exc
         finally:
@@ -127,7 +182,7 @@ def start_job(
         "elapsed_seconds": 0,
         "message": (
             f"Reviewer job {job_id} started asynchronously. "
-            "Call reviewer_wait(job_id) when ready to collect results."
+            "Call reviewer_wait(job_id) when ready to collect results, or reviewer_cancel(job_id) to abort."
         ),
     }
     if meta:
@@ -154,16 +209,38 @@ def wait_job(job_id: str, wait_seconds: float | None = None) -> dict[str, Any]:
             "elapsed_seconds": elapsed,
             "message": (
                 f"Reviewer job {job_id} is still running ({elapsed}s elapsed). "
-                "Call reviewer_wait(job_id) to keep waiting until codex finishes or exits with an error."
+                "Call reviewer_wait(job_id) to keep waiting, or reviewer_cancel(job_id) to abort."
             ),
         }
 
     with JOBS_LOCK:
         JOBS.pop(job_id, None)
+    if job.cancelled.is_set():
+        return {"status": "cancelled", "job_id": job_id, "kind": job.kind}
     if job.error is not None:
         raise job.error
     assert job.result is not None
     return job.result
+
+
+def cancel_job(job_id: str) -> dict[str, Any]:
+    with JOBS_LOCK:
+        job = JOBS.get(job_id)
+    if job is None:
+        return {"cancelled": False, "job_id": job_id, "reason": "not found or already completed"}
+    if job.done.is_set():
+        with JOBS_LOCK:
+            JOBS.pop(job_id, None)
+        return {"cancelled": False, "job_id": job_id, "reason": "already completed"}
+    killed = job.cancel()
+    with JOBS_LOCK:
+        JOBS.pop(job_id, None)
+    return {
+        "cancelled": True,
+        "job_id": job_id,
+        "kind": job.kind,
+        "killed_processes": killed,
+    }
 
 
 def send_json(payload: dict[str, Any]) -> None:
@@ -259,22 +336,46 @@ def parse_codex_jsonl(stdout: str) -> tuple[str | None, str]:
     return session_id, last_message
 
 
-def run_codex(cmd: list[str], prompt: str, cwd: str | None = None) -> dict[str, Any]:
+def run_codex(
+    cmd: list[str],
+    prompt: str,
+    cwd: str | None = None,
+    job: ReviewJob | None = None,
+) -> dict[str, Any]:
+    if job is not None and job.cancelled.is_set():
+        raise RuntimeError("Reviewer job was cancelled.")
     with tempfile.NamedTemporaryFile(prefix="codex-reviewer-", suffix=".md", delete=False) as tf:
         out_path = tf.name
+    proc: subprocess.Popen[str] | None = None
     try:
         json_idx = cmd.index("--json") + 1
         full_cmd = cmd[:json_idx] + ["-o", out_path] + cmd[json_idx:]
-        proc = subprocess.run(
+        proc = subprocess.Popen(
             full_cmd,
-            input=prompt,
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
             text=True,
-            capture_output=True,
             cwd=cwd,
-            timeout=DEFAULT_TIMEOUT,
-            check=False,
+            start_new_session=(os.name != "nt"),
         )
-        session_id, fallback_reply = parse_codex_jsonl(proc.stdout)
+        if job is not None and not job.register_proc(proc):
+            try:
+                proc.communicate(timeout=1.0)
+            except Exception:
+                _kill_proc(proc)
+            raise RuntimeError("Reviewer job was cancelled.")
+        try:
+            stdout, stderr = proc.communicate(input=prompt, timeout=DEFAULT_TIMEOUT)
+        except subprocess.TimeoutExpired:
+            _kill_proc(proc)
+            proc.communicate()
+            raise
+
+        if job is not None and job.cancelled.is_set():
+            raise RuntimeError("Reviewer job was cancelled.")
+
+        session_id, fallback_reply = parse_codex_jsonl(stdout)
         reply = ""
         try:
             reply = Path(out_path).read_text(encoding="utf-8", errors="replace").strip()
@@ -284,7 +385,7 @@ def run_codex(cmd: list[str], prompt: str, cwd: str | None = None) -> dict[str, 
             reply = fallback_reply.strip()
 
         if proc.returncode != 0 and not reply:
-            err_detail = (proc.stderr or proc.stdout).strip()[-2000:]
+            err_detail = (stderr or stdout).strip()[-2000:]
             raise RuntimeError(f"codex exited with code {proc.returncode}: {err_detail}")
 
         result: dict[str, Any] = {
@@ -295,6 +396,8 @@ def run_codex(cmd: list[str], prompt: str, cwd: str | None = None) -> dict[str, 
             result["warning"] = f"codex exited with code {proc.returncode}"
         return result
     finally:
+        if job is not None and proc is not None:
+            job.unregister_proc(proc)
         try:
             os.unlink(out_path)
         except OSError:
@@ -345,8 +448,14 @@ def _prepare_reviewer_start(args: dict[str, Any]) -> tuple[list[str], str, str, 
     return cmd, full_prompt, cwd, effort
 
 
-def _exec_reviewer_start(cmd: list[str], full_prompt: str, cwd: str, effort: str) -> dict[str, Any]:
-    res = run_codex(cmd, full_prompt, cwd=cwd)
+def _exec_reviewer_start(
+    cmd: list[str],
+    full_prompt: str,
+    cwd: str,
+    effort: str,
+    job: ReviewJob | None = None,
+) -> dict[str, Any]:
+    res = run_codex(cmd, full_prompt, cwd=cwd, job=job)
     res["model"] = DEFAULT_MODEL
     res["effort"] = effort
     return res
@@ -394,12 +503,12 @@ def handle_reviewer_start(args: dict[str, Any]) -> dict[str, Any]:
         }
         validated.append((i, label_str, _prepare_reviewer_start(sub_args)))
 
-    def _run_batch() -> dict[str, Any]:
+    def _run_batch(job: ReviewJob) -> dict[str, Any]:
         results: list[dict[str, Any] | None] = [None] * len(validated)
 
         def _run_one(idx: int, label_str: str, prep: tuple[list[str], str, str, str]) -> tuple[int, dict[str, Any]]:
             try:
-                res = _exec_reviewer_start(*prep)
+                res = _exec_reviewer_start(*prep, job=job)
                 return idx, {"label": label_str, **res}
             except Exception as exc:
                 return idx, {"label": label_str, "error": str(exc)}
@@ -448,8 +557,8 @@ def handle_reviewer_resume(args: dict[str, Any]) -> dict[str, Any]:
         "-",
     ]
 
-    def _run() -> dict[str, Any]:
-        res = run_codex(cmd, clean_message)
+    def _run(job: ReviewJob) -> dict[str, Any]:
+        res = run_codex(cmd, clean_message, job=job)
         if not res.get("session_id"):
             res["session_id"] = clean_session
         res["model"] = DEFAULT_MODEL
@@ -467,6 +576,13 @@ def handle_reviewer_wait(args: dict[str, Any]) -> dict[str, Any]:
     if wait_seconds is not None and not isinstance(wait_seconds, (int, float)):
         raise ValueError("`wait_seconds` must be a number.")
     return wait_job(job_id.strip(), wait_seconds)
+
+
+def handle_reviewer_cancel(args: dict[str, Any]) -> dict[str, Any]:
+    job_id = args.get("job_id")
+    if not isinstance(job_id, str) or not job_id.strip():
+        raise ValueError("`job_id` is required.")
+    return cancel_job(job_id.strip())
 
 
 TOOLS = [
@@ -597,6 +713,22 @@ TOOLS = [
             "required": ["job_id"],
         },
     },
+    {
+        "name": "reviewer_cancel",
+        "description": (
+            "Cancel a running async reviewer_start or reviewer_resume job by job_id and terminate its codex process group(s)."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "job_id": {
+                    "type": "string",
+                    "description": "The job_id returned by reviewer_start or reviewer_resume.",
+                },
+            },
+            "required": ["job_id"],
+        },
+    },
 ]
 
 
@@ -610,6 +742,8 @@ def dispatch_tool_call(req_id: Any, params: dict[str, Any]) -> None:
             data = handle_reviewer_resume(args)
         elif name == "reviewer_wait":
             data = handle_reviewer_wait(args)
+        elif name == "reviewer_cancel":
+            data = handle_reviewer_cancel(args)
         else:
             send_error(req_id, -32601, f"Unknown tool: {name}")
             return

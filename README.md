@@ -48,7 +48,7 @@ flowchart LR
 - **Scoped Coding Worker (`agents/worker.md`)**
   - Tool-isolated subagent (`read_file`, `edit_file`, `write_file`, `run_command`, `manage_task`, `search_web`) for parallel investigation, file-leased implementation slices, and a dedicated post-impl self-review turn (independent of whether `reviewer` runs).
 - **Independent Read-Only Reviewer MCP (`mcp/reviewer_server.py` + `mcp/reviewer_prompt.md`)**
-  - Zero-dependency Python stdio MCP server exposing `reviewer_start` (batch-native parallel subsystem/risk slices), `reviewer_resume`, and `reviewer_wait` — async by default (`wait: false` returns `job_id` immediately; pass `wait: true` for a 120s initial wait slice).
+  - Zero-dependency Python stdio MCP server exposing `reviewer_start` (batch-native parallel subsystem/risk slices), `reviewer_resume`, `reviewer_wait`, and `reviewer_cancel` — async by default (`wait: false` returns `job_id` immediately; pass `wait: true` for a 120s initial wait slice).
   - Runs `codex exec -s read-only` with host configs/memories/plugins/hooks disabled and extracts recent raw user turns (`<user_history>`) from `transcript.jsonl` to independently verify intent.
 - **Unfinished-Steps Guard (`hooks/stop_unfinished_steps.py`)**
   - `Stop` hook: when the agent tries to stop while `fullyIdle=true` yet `update_steps` still has `in_progress` or `pending` items, injects a continuation prompt (capped at 2 retries per user turn).

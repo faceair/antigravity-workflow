@@ -48,7 +48,7 @@ flowchart LR
 - **独立编码子 Agent（`agents/worker.md`）**
   - 严格隔离工具权限（`read_file`、`edit_file`、`write_file`、`run_command`、`manage_task`、`search_web`），用于并发调研、按文件租约并行实现，以及实现后的独立自审回合（Post-Impl Self-Review，独立于是否触发 `reviewer`）。
 - **独立只读 Reviewer MCP（`mcp/reviewer_server.py` + `mcp/reviewer_prompt.md`）**
-  - 零第三方依赖的 Python stdio MCP 服务，暴露 `reviewer_start`（原生 batch 并行多子系统/风险维度）、`reviewer_resume` 与 `reviewer_wait`——默认纯异步（`wait: false` 立刻返回 `job_id`，传入 `wait: true` 可在首次调用直接等待最多 120s）。
+  - 零第三方依赖的 Python stdio MCP 服务，暴露 `reviewer_start`（原生 batch 并行多子系统/风险维度）、`reviewer_resume`、`reviewer_wait` 与 `reviewer_cancel`——默认纯异步（`wait: false` 立刻返回 `job_id`，传入 `wait: true` 可在首次调用直接等待最多 120s）。
   - 通过 `codex exec -s read-only` 运行，关闭 Codex 宿主配置/记忆/插件/hooks，并直接从 `transcript.jsonl` 提取最近用户原始发言（`<user_history>`）核对真实意图。
 - **防早停守卫（`hooks/stop_unfinished_steps.py`）**
   - `Stop` Hook：当 `fullyIdle=true` 但 `update_steps` 清单仍有 `in_progress` 或 `pending` 项时，注入继续指令（单回合上限 2 次）。
