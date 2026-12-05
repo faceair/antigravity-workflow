@@ -20,7 +20,7 @@ usage() {
   cat <<EOF
 Usage: ./install.sh [OPTIONS]
 
-Install the oh-my-antigravity plugins (workflow, memory, learned-skills, and runtime) into:
+Install the oh-my-antigravity plugins (workflow, memory, and runtime) into:
   $PLUGINS_DIR
 
 Options:
@@ -83,10 +83,6 @@ for plugin in workflow memory; do
     "$REPO_DIR/plugins/$plugin/" "$PLUGINS_DIR/$plugin/"
   find "$PLUGINS_DIR/$plugin" -name '*.py' -exec chmod +x {} +
 done
-
-echo "Ensuring learned-skills plugin container (preserving any existing skills) ..."
-mkdir -p "$PLUGINS_DIR/learned-skills/skills"
-cp "$REPO_DIR/plugins/learned-skills/plugin.json" "$PLUGINS_DIR/learned-skills/plugin.json"
 
 RUNTIME_INSTALLED=0
 if [[ "$SKIP_RUNTIME" -eq 1 ]]; then
@@ -185,7 +181,6 @@ echo ""
 echo "Done! Installed plugins:"
 echo "  - $PLUGINS_DIR/workflow"
 echo "  - $PLUGINS_DIR/memory"
-echo "  - $PLUGINS_DIR/learned-skills"
 if [[ "$RUNTIME_INSTALLED" -eq 1 ]]; then
   echo "  - $PLUGINS_DIR/runtime"
 fi

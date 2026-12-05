@@ -16,8 +16,9 @@ NUDGE_MARKER = "Automated capture turn"
 
 NUDGE_REASON = (
     f"{NUDGE_MARKER} (not a user reply). If the previous turn produced durable, reusable signal, "
-    "save it via `memory_store` (`learn` for facts/prefs, or `manage_skill` to update an outdated/incomplete "
-    "managed skill or create a new playbook). Otherwise reply 'No new memory.' and stop."
+    "save it via `memory_store` (`learn` for facts/prefs, or `manage_skill` with `scope='project'` for "
+    "workspace-specific playbooks and `scope='global'` only for cross-project skills). "
+    "Otherwise reply 'No new memory.' and stop."
 )
 
 

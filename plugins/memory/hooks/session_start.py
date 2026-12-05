@@ -158,7 +158,7 @@ def main() -> None:
     header_lines.extend([
         "Rules:",
         "- Memory is heuristic/process context; verify against current repo state, runtime output, and user instructions when they conflict.",
-        "- Save durable project/global facts (`learn`) or repeatable playbooks (`manage_skill`, prefer updating existing) sparingly via `memory_store`.",
+        "- Save durable project/global facts (`learn`) or repeatable playbooks (`manage_skill`, default `scope='project'` to `.agents/skills/`, `scope='global'` only for cross-project skills; prefer updating existing) sparingly via `memory_store`.",
     ])
 
     sections = ["\n".join(header_lines)]

@@ -8,11 +8,10 @@ A self-hosted suite of engineering plugins for [Antigravity](https://antigravity
 
 - **`workflow`** — First-principles engineering rules, scoped `worker` subagent, independent read-only Codex reviewer, and unfinished-steps guard.
 - **`memory`** — Cross-session project memory injection, end-of-turn Auto-Learn capture, and scheduled consolidation/maintenance skills.
-- **`learned-skills`** — Isolated container plugin for auto-managed skills so generated playbooks never pollute hand-authored ones.
 - **`runtime`** — Retained Python/JS `eval` kernels, real-Chrome Browser Relay automation, and native desktop Computer Use (`runtime_eval`).
 
 > [!NOTE]
-> This repository ships only plugin code, installer, and automation templates. **No personal memory (`~/.gemini/memory`) or learned skills (`learned-skills/skills/*`) are included**—you start with a clean slate.
+> This repository ships only plugin code, installer, and automation templates. **No personal memory (`~/.gemini/memory`) or skills (`~/.agents/skills`) are included**—you start with a clean slate.
 
 ---
 
@@ -27,7 +26,7 @@ flowchart LR
     B -->|Attempt to Stop| D["Stop Hook 1<br/>Unfinished-Steps Guard"]
     D -->|All Steps Done| E["Stop Hook 2<br/>Auto-Learn Capture Turn"]
     E -->|Facts & Conventions| F["~/.gemini/memory/<br/>learned.md & global"]
-    E -->|Repeatable Playbooks| G["learned-skills Plugin<br/>Isolated Skill Container"]
+    E -->|Repeatable Playbooks| G["Scoped Skills<br/>.agents/skills & ~/.agents/skills"]
     H["Daily Automation<br/>Memory Consolidate"] -->|2-Phase Distill + Prune| F
     I["Weekly Automation<br/>Skills Maintain"] -->|Audit + Merge + Clean| G
 ```
@@ -36,7 +35,6 @@ flowchart LR
 | :--- | :--- | :--- |
 | **`workflow`** | Top-level workflow rules hook + `worker` subagent + Read-only Codex Reviewer MCP + Unfinished-steps Stop hook | Enforces first-principles design, post-impl self-review, and minimal-sound verification; invokes an isolated read-only Codex reviewer before major deliveries; blocks premature stops while `update_steps` items remain unfinished. |
 | **`memory`** | Session-start memory injection + Auto-Learn Stop hook + `learn`/`manage_skill` MCP + Maintenance skills | Recalls project architecture, pitfalls, and preferences on turn 1; captures durable lessons and repeatable playbooks after substantive turns; distills and prunes memory offline. |
-| **`learned-skills`** | Empty container plugin (`skills/`) | Physically isolates auto-generated skills from hand-authored/third-party skills (`~/.agents/skills`, etc.) so they can be audited, merged, or toggled as one unit. |
 | **`runtime`** | Retained Py/JS `eval` kernels + Chrome Relay `browser` prelude + Native desktop `computer` prelude + Lifecycle hook | Keeps variables, imports, and handles alive per conversation; drives real logged-in Chrome tabs without restarting Chrome; automates native desktop apps via OS Accessibility (`AX`), native menus, and screenshots. |
 
 ---
@@ -64,15 +62,11 @@ flowchart LR
   - Tunable via `AUTOLEARN_AUTO_CONTINUE=false` and `AUTOLEARN_MIN_TOOL_CALLS=5`.
 - **Memory & Skill Store MCP (`mcp/memory_server.py`)**
   - `learn`: appends single-line, deduplicated, secret-redacted entries to project `learned.md` or global `MEMORY.md` (capped at 100 entries, atomic writes).
-  - `manage_skill`: `create` / `update` / `delete` / `list` inside `learned-skills/skills/` with path-traversal guards, secret redaction, 64 KB cap, and collision checks against user-authored skills.
+  - `manage_skill`: `create` / `update` / `delete` / `list` with `scope='project'` (default, writes to `<workspace>/.agents/skills/`) and `scope='global'` (`~/.agents/skills/`), with path-traversal guards, secret redaction, and 64 KB cap.
 - **Maintenance Skills (`skills/memory-consolidate`, `skills/skills-maintain`)**
-  - Two-phase offline memory distillation (never overwrites `learned.md`) and skill footprint auditing/cluster merging (never touches user-authored skills).
+  - Two-phase offline memory distillation (never overwrites `learned.md`) and skill footprint auditing/cluster merging.
 
-### 3. `learned-skills` (Learned Skills)
-
-- Contains only `plugin.json` and an empty `skills/` directory. Skills created by `manage_skill` land in `~/.gemini/config/plugins/learned-skills/skills/<skill-name>/SKILL.md` and are auto-discovered by Antigravity.
-
-### 4. `runtime` (Eval, Browser Relay & Computer Use — MCP `runtime_eval`)
+### 3. `runtime` (Eval, Browser Relay & Computer Use — MCP `runtime_eval`)
 
 - **Retained Dual-Language `eval` Kernels (`src/eval/`)**
   - Per-conversation **Python (`py`, `asyncio` subprocess)** and **JS (`js`, Bun Worker VM)** kernels with top-level `await`, `%load`, `%pip install` / `%bun add`, `read`/`write`/`env`, inline image blocks, and 120s async slicing via `eval_wait`.
@@ -101,7 +95,7 @@ flowchart LR
 git clone https://github.com/faceair/oh-my-antigravity.git
 cd oh-my-antigravity
 
-# Install all plugins (workflow, memory, learned-skills, runtime)
+# Install all plugins (workflow, memory, runtime)
 ./install.sh
 
 # Also stage the Chrome Relay extension and register its Native Messaging host
@@ -111,7 +105,7 @@ cd oh-my-antigravity
 ./install.sh --with-automations --tz Asia/Shanghai
 ```
 
-Plugins install into `~/.gemini/config/plugins/` and load automatically on the next turn. You can inspect or toggle `workflow`, `memory`, `learned-skills`, and `runtime` individually in Antigravity's **Customizations** page.
+Plugins install into `~/.gemini/config/plugins/` and load automatically on the next turn. You can inspect or toggle `workflow`, `memory`, and `runtime` individually in Antigravity's **Customizations** page.
 
 ### First-Time Setup for `runtime`
 
@@ -170,7 +164,7 @@ Most capabilities activate **automatically**:
 - **Engineering & Reviews (`workflow`)**
   - Open any project: workflow rules guide design, parallel `worker` delegation, post-impl self-review, and verification.
   - Use `reviewer_start(mode="design")` for architecture trade-offs, `reviewer_start` / `reviewer_start_batch` + `reviewer_resume` before shipping multi-file/high-risk changes, and `reviewer_start(mode="triage")` when stuck on a bug.
-- **Memory & Skills (`memory` + `learned-skills`)**
+- **Memory & Skills (`memory`)**
   - Turn 1 automatically injects project summary, global preferences, and recent `learned.md` lessons; substantive turns trigger Auto-Learn on stop.
   - Explicitly say *"Remember this quirk in project memory"* (`learn`), *"Remember globally that..."* (`learn(scope="global")`), or *"Turn this runbook into a skill"* (`manage_skill`).
 - **Stateful Eval, Real Chrome & Desktop (`runtime`)**
@@ -182,12 +176,12 @@ Most capabilities activate **automatically**:
 
 ## 5. Scheduled Automations
 
-To keep memory concise and prevent `learned-skills` from fragmenting, enable the two Antigravity Sidecar Schedules:
+To keep memory concise and prevent global skills from fragmenting, enable the two Antigravity Sidecar Schedules:
 
 | Automation | Default Cadence | Purpose |
 | :--- | :--- | :--- |
 | **Memory Consolidate** | Daily at `03:00` | Distills unprocessed sessions (idle `>= 1h`) into `MEMORY.md` and `memory_summary.md`, prunes `/tmp` or deleted workspaces, and **never overwrites `learned.md`**. |
-| **Skills Maintain** | Sundays at `04:00` | Audits `learned-skills` token cost, removes dead shells and retired project-specific skills, merges fragmented clusters (`>= 50%` body retention), and **never touches user-authored skills**. |
+| **Skills Maintain** | Sundays at `04:00` | Audits `~/.agents/skills` token cost, removes dead shells, moves or prunes project-specific skills, and merges fragmented clusters (`>= 50%` body retention). |
 
 ### Option A: Install via Script (Recommended)
 
@@ -246,9 +240,6 @@ Type `/automation` in Antigravity to create each schedule interactively, pointin
     │       │   └── scripts/prepare_consolidation.py
     │       └── skills-maintain/
     │           └── SKILL.md
-    ├── learned-skills/                       # Isolated container for auto-managed skills (empty shell)
-    │   ├── plugin.json
-    │   └── skills/.gitkeep
     └── runtime/                              # Retained Py/JS Eval + Chrome Relay + Native Desktop runtime
         ├── plugin.json
         ├── hooks.json

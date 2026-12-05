@@ -17,10 +17,10 @@ HOOKS_DIR = Path(__file__).resolve().parent.parent / "hooks"
 sys.path.insert(0, str(HOOKS_DIR))
 from common import get_memory_root, resolve_project_dir  # noqa: E402
 
-LEARNED_SKILLS_DIR = Path(
+GLOBAL_SKILLS_DIR = Path(
     os.environ.get(
-        "LEARNED_SKILLS_DIR",
-        str(Path.home() / ".gemini" / "config" / "plugins" / "learned-skills" / "skills"),
+        "GLOBAL_SKILLS_DIR",
+        str(Path.home() / ".agents" / "skills"),
     )
 ).expanduser()
 GEMINI_CONFIG_DIR = Path(os.environ.get("GEMINI_CONFIG_DIR", str(Path.home() / ".gemini" / "config"))).expanduser()
@@ -30,6 +30,8 @@ MAX_CONTEXT_CHARS = 400
 MAX_LEARNED_BULLETS = 100
 MAX_SKILL_BYTES = 64000
 SKILL_NAME_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,63}$")
+MANAGED_BY = "oh-my-antigravity"
+MANAGED_BY_RE = re.compile(r"^\s*managed-by:\s*['\"]?oh-my-antigravity['\"]?\s*$", re.MULTILINE)
 
 SECRET_PATTERNS = [
     re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----"),
@@ -166,7 +168,7 @@ def _find_authored_skill_conflict(name: str) -> Path | None:
     plugins_dir = GEMINI_CONFIG_DIR / "plugins"
     if plugins_dir.is_dir():
         for plugin in plugins_dir.iterdir():
-            if not plugin.is_dir() or plugin.name == "learned-skills":
+            if not plugin.is_dir():
                 continue
             cand = plugin / "skills" / name / "SKILL.md"
             if cand.is_file():
@@ -191,24 +193,77 @@ def _strip_frontmatter(body: str) -> str:
     return body.strip()
 
 
+def _extract_frontmatter(text: str) -> str:
+    stripped = text.lstrip()
+    if not stripped.startswith("---\n"):
+        return ""
+    end = stripped.find("\n---\n", 4)
+    if end == -1:
+        return ""
+    return stripped[4:end]
+
+
+def _is_managed_skill(skill_file: Path) -> bool:
+    if not skill_file.is_file():
+        return False
+    try:
+        fm = _extract_frontmatter(skill_file.read_text(encoding="utf-8", errors="replace"))
+    except OSError:
+        return False
+    return bool(MANAGED_BY_RE.search(fm))
+
+
+def _resolve_skills_root(scope: str, cwd: Any) -> Path:
+    if scope == "global":
+        return GLOBAL_SKILLS_DIR.resolve()
+    if not isinstance(cwd, str) or not cwd.strip():
+        raise ValueError("`cwd` is required when scope is 'project'.")
+    raw = Path(cwd.strip()).expanduser()
+    try:
+        resolved = raw.resolve()
+    except OSError as exc:
+        raise ValueError(f"Invalid `cwd`: {cwd}") from exc
+    if not resolved.is_dir():
+        raise ValueError(f"`cwd` directory does not exist: {cwd}")
+    workspace, _ = resolve_project_dir([], str(resolved), get_memory_root())
+    if not workspace:
+        raise ValueError(f"Could not resolve project workspace for cwd: {cwd}")
+    ws_path = Path(workspace).resolve()
+    if ws_path == ws_path.parent:
+        raise ValueError(
+            "Cannot manage project-scoped skills at filesystem root '/'; "
+            "pass a project workspace `cwd` or use scope='global'."
+        )
+    return (ws_path / ".agents" / "skills").resolve()
+
+
 def handle_manage_skill(args: dict[str, Any]) -> dict[str, Any]:
     action = (args.get("action") or "").strip().lower()
     if action not in ("create", "update", "delete", "list"):
         raise ValueError("`action` must be one of: create, update, delete, list.")
 
-    skills_root = LEARNED_SKILLS_DIR.resolve()
-    skills_root.mkdir(parents=True, exist_ok=True)
+    scope = (args.get("scope") or "project").strip().lower()
+    if scope not in ("project", "global"):
+        raise ValueError("`scope` must be 'project' or 'global'.")
+
+    skills_root = _resolve_skills_root(scope, args.get("cwd"))
 
     if action == "list":
         items = []
-        for d in sorted(skills_root.iterdir()):
-            skill_md = d / "SKILL.md"
-            if not (d.is_dir() and skill_md.is_file()):
-                continue
-            txt = skill_md.read_text(encoding="utf-8", errors="replace")
-            m = re.search(r"^description:\s*(.+)$", txt, re.MULTILINE)
-            items.append({"name": d.name, "description": m.group(1).strip() if m else "", "path": str(skill_md)})
-        return {"skills": items, "count": len(items)}
+        if skills_root.is_dir():
+            for d in sorted(skills_root.iterdir()):
+                skill_md = d / "SKILL.md"
+                if not (d.is_dir() and skill_md.is_file()):
+                    continue
+                txt = skill_md.read_text(encoding="utf-8", errors="replace")
+                m = re.search(r"^description:\s*(.+)$", txt, re.MULTILINE)
+                items.append({
+                    "name": d.name,
+                    "description": m.group(1).strip() if m else "",
+                    "managed": bool(MANAGED_BY_RE.search(_extract_frontmatter(txt))),
+                    "path": str(skill_md),
+                })
+        return {"skills": items, "count": len(items), "scope": scope, "root": str(skills_root)}
 
     raw_name = args.get("name")
     if not isinstance(raw_name, str) or not raw_name.strip():
@@ -224,9 +279,13 @@ def handle_manage_skill(args: dict[str, Any]) -> dict[str, Any]:
 
     if action == "delete":
         if not target_dir.exists():
-            return {"deleted": False, "name": name, "reason": "not found"}
+            return {"deleted": False, "name": name, "scope": scope, "reason": "not found"}
+        if skill_file.exists() and not _is_managed_skill(skill_file):
+            raise ValueError(
+                f"Skill '{name}' in {scope} scope is not managed by {MANAGED_BY}; refusing to delete."
+            )
         shutil.rmtree(target_dir)
-        return {"deleted": True, "name": name}
+        return {"deleted": True, "name": name, "scope": scope}
 
     raw_desc = args.get("description")
     raw_body = args.get("body")
@@ -243,24 +302,32 @@ def handle_manage_skill(args: dict[str, Any]) -> dict[str, Any]:
         raise ValueError("`body` was empty after sanitization.")
 
     if action == "create":
-        conflict = _find_authored_skill_conflict(name)
-        if conflict:
-            raise ValueError(f"Name '{name}' conflicts with existing authored skill at {conflict}.")
+        if scope == "global":
+            conflict = _find_authored_skill_conflict(name)
+            if conflict:
+                raise ValueError(f"Name '{name}' conflicts with existing authored skill at {conflict}.")
         if skill_file.exists():
-            raise ValueError(f"Managed skill '{name}' already exists; use action='update'.")
+            raise ValueError(f"Skill '{name}' already exists in {scope} scope; use action='update'.")
     elif action == "update":
         if not skill_file.exists():
-            raise ValueError(f"Managed skill '{name}' does not exist; use action='create'.")
+            raise ValueError(f"Skill '{name}' does not exist in {scope} scope; use action='create'.")
+        if not _is_managed_skill(skill_file):
+            raise ValueError(
+                f"Skill '{name}' in {scope} scope is not managed by {MANAGED_BY}; refusing to overwrite."
+            )
 
     escaped_desc = desc.replace('"', '\\"')
-    rendered = f'---\nname: {name}\ndescription: "{escaped_desc}"\n---\n\n{body}\n'
+    rendered = (
+        f'---\nname: {name}\ndescription: "{escaped_desc}"\n'
+        f"metadata:\n  managed-by: {MANAGED_BY}\n---\n\n{body}\n"
+    )
     if len(rendered.encode("utf-8")) > MAX_SKILL_BYTES:
         raise ValueError(f"Rendered SKILL.md exceeds {MAX_SKILL_BYTES} UTF-8 bytes.")
 
     with FILE_LOCK:
         atomic_write(skill_file, rendered)
 
-    return {"action": action, "name": name, "path": str(skill_file)}
+    return {"action": action, "name": name, "scope": scope, "path": str(skill_file)}
 
 
 TOOLS = [
@@ -298,8 +365,9 @@ TOOLS = [
     {
         "name": "manage_skill",
         "description": (
-            "Create, update, delete, or list auto-managed procedural skills inside the isolated "
-            "`learned-skills` plugin. Never touches user-authored skills."
+            "Create, update, delete, or list procedural skills. Defaults to scope='project' "
+            "(writes to `<workspace>/.agents/skills/<name>/SKILL.md` for repo/directory-specific playbooks); "
+            "use scope='global' (writes to `~/.agents/skills/<name>/SKILL.md`) only for cross-project skills."
         ),
         "inputSchema": {
             "type": "object",
@@ -308,6 +376,15 @@ TOOLS = [
                     "type": "string",
                     "enum": ["create", "update", "delete", "list"],
                     "description": "Operation to perform.",
+                },
+                "scope": {
+                    "type": "string",
+                    "enum": ["project", "global"],
+                    "description": "Target scope: 'project' (default, writes to <workspace>/.agents/skills/) or 'global' (~/.agents/skills/).",
+                },
+                "cwd": {
+                    "type": "string",
+                    "description": "Workspace or current working directory path (required when scope='project').",
                 },
                 "name": {
                     "type": "string",
