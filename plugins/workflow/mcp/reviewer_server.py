@@ -95,7 +95,14 @@ class ReviewJob:
 JOBS: dict[str, ReviewJob] = {}
 
 
-def start_and_wait_job(kind: str, fn: Callable[[], dict[str, Any]], wait_seconds: float | None = None) -> dict[str, Any]:
+def start_job(
+    kind: str,
+    fn: Callable[[], dict[str, Any]],
+    *,
+    wait: bool = False,
+    wait_seconds: float | None = None,
+    meta: dict[str, Any] | None = None,
+) -> dict[str, Any]:
     job_id = uuid.uuid4().hex[:12]
     job = ReviewJob(job_id=job_id, kind=kind)
     with JOBS_LOCK:
@@ -111,7 +118,21 @@ def start_and_wait_job(kind: str, fn: Callable[[], dict[str, Any]], wait_seconds
 
     t = threading.Thread(target=_runner, daemon=True)
     t.start()
-    return wait_job(job_id, wait_seconds)
+    if wait:
+        return wait_job(job_id, wait_seconds)
+    out: dict[str, Any] = {
+        "status": "running",
+        "job_id": job_id,
+        "kind": kind,
+        "elapsed_seconds": 0,
+        "message": (
+            f"Reviewer job {job_id} started asynchronously. "
+            "Call reviewer_wait(job_id) when ready to collect results."
+        ),
+    }
+    if meta:
+        out.update(meta)
+    return out
 
 
 def wait_job(job_id: str, wait_seconds: float | None = None) -> dict[str, Any]:
@@ -122,7 +143,7 @@ def wait_job(job_id: str, wait_seconds: float | None = None) -> dict[str, Any]:
 
     slice_sec = DEFAULT_WAIT_SLICE
     if wait_seconds is not None:
-        slice_sec = max(1.0, min(float(wait_seconds), MAX_WAIT_SLICE))
+        slice_sec = max(0.0, min(float(wait_seconds), MAX_WAIT_SLICE))
 
     if not job.done.wait(timeout=slice_sec):
         elapsed = int(round(time.monotonic() - job.started_at))
@@ -331,52 +352,17 @@ def _exec_reviewer_start(cmd: list[str], full_prompt: str, cwd: str, effort: str
     return res
 
 
+def _parse_wait_args(args: dict[str, Any]) -> tuple[bool, float | None]:
+    wait = args.get("wait", False)
+    if not isinstance(wait, bool):
+        raise ValueError("`wait` must be a boolean.")
+    wait_seconds = args.get("wait_seconds")
+    if wait_seconds is not None and not isinstance(wait_seconds, (int, float)):
+        raise ValueError("`wait_seconds` must be a number.")
+    return wait, float(wait_seconds) if wait_seconds is not None else None
+
+
 def handle_reviewer_start(args: dict[str, Any]) -> dict[str, Any]:
-    cmd, full_prompt, cwd, effort = _prepare_reviewer_start(args)
-    return start_and_wait_job(
-        "reviewer_start",
-        lambda: _exec_reviewer_start(cmd, full_prompt, cwd, effort),
-    )
-
-
-def handle_reviewer_resume(args: dict[str, Any]) -> dict[str, Any]:
-    session_id = args.get("session_id")
-    message = args.get("message")
-    if not isinstance(session_id, str) or not session_id.strip():
-        raise ValueError("`session_id` is required.")
-    if not isinstance(message, str) or not message.strip():
-        raise ValueError("`message` is required.")
-
-    effort = args.get("effort") or DEFAULT_EFFORT
-    clean_session = session_id.strip()
-    clean_message = message.strip()
-    cmd = [
-        CODEX_BIN,
-        "exec",
-        "resume",
-        "-m",
-        DEFAULT_MODEL,
-        "-c",
-        f'model_reasoning_effort="{effort}"',
-        "--skip-git-repo-check",
-        *ISOLATION_FLAGS,
-        "--json",
-        clean_session,
-        "-",
-    ]
-
-    def _run() -> dict[str, Any]:
-        res = run_codex(cmd, clean_message)
-        if not res.get("session_id"):
-            res["session_id"] = clean_session
-        res["model"] = DEFAULT_MODEL
-        res["effort"] = effort
-        return res
-
-    return start_and_wait_job("reviewer_resume", _run)
-
-
-def handle_reviewer_start_batch(args: dict[str, Any]) -> dict[str, Any]:
     cwd = args.get("cwd")
     tasks = args.get("tasks")
     if not isinstance(cwd, str) or not cwd.strip():
@@ -386,6 +372,7 @@ def handle_reviewer_start_batch(args: dict[str, Any]) -> dict[str, Any]:
     if not isinstance(tasks, list) or not tasks:
         raise ValueError("`tasks` is required and must be a non-empty list.")
 
+    wait, wait_seconds = _parse_wait_args(args)
     default_transcript = args.get("transcript_path")
     default_effort = args.get("effort")
 
@@ -417,8 +404,7 @@ def handle_reviewer_start_batch(args: dict[str, Any]) -> dict[str, Any]:
             except Exception as exc:
                 return idx, {"label": label_str, "error": str(exc)}
 
-        max_workers = min(len(validated), 6)
-        with concurrent.futures.ThreadPoolExecutor(max_workers=max_workers) as pool:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=len(validated)) as pool:
             futures = [pool.submit(_run_one, idx, label_str, prep) for idx, label_str, prep in validated]
             for fut in concurrent.futures.as_completed(futures):
                 idx, out = fut.result()
@@ -426,7 +412,51 @@ def handle_reviewer_start_batch(args: dict[str, Any]) -> dict[str, Any]:
 
         return {"count": len(results), "results": results}
 
-    return start_and_wait_job("reviewer_start_batch", _run_batch)
+    return start_job(
+        "reviewer_start",
+        _run_batch,
+        wait=wait,
+        wait_seconds=wait_seconds,
+        meta={"task_count": len(validated)},
+    )
+
+
+def handle_reviewer_resume(args: dict[str, Any]) -> dict[str, Any]:
+    session_id = args.get("session_id")
+    message = args.get("message")
+    if not isinstance(session_id, str) or not session_id.strip():
+        raise ValueError("`session_id` is required.")
+    if not isinstance(message, str) or not message.strip():
+        raise ValueError("`message` is required.")
+
+    wait, wait_seconds = _parse_wait_args(args)
+    effort = args.get("effort") or DEFAULT_EFFORT
+    clean_session = session_id.strip()
+    clean_message = message.strip()
+    cmd = [
+        CODEX_BIN,
+        "exec",
+        "resume",
+        "-m",
+        DEFAULT_MODEL,
+        "-c",
+        f'model_reasoning_effort="{effort}"',
+        "--skip-git-repo-check",
+        *ISOLATION_FLAGS,
+        "--json",
+        clean_session,
+        "-",
+    ]
+
+    def _run() -> dict[str, Any]:
+        res = run_codex(cmd, clean_message)
+        if not res.get("session_id"):
+            res["session_id"] = clean_session
+        res["model"] = DEFAULT_MODEL
+        res["effort"] = effort
+        return res
+
+    return start_job("reviewer_resume", _run, wait=wait, wait_seconds=wait_seconds)
 
 
 def handle_reviewer_wait(args: dict[str, Any]) -> dict[str, Any]:
@@ -443,52 +473,11 @@ TOOLS = [
     {
         "name": "reviewer_start",
         "description": (
-            "Start a new independent read-only Codex (gpt-6.2-sol) technical reviewer session. "
+            "Start one or more independent read-only Codex (gpt-6.2-sol) reviewer sessions in parallel. "
+            "Async by default (wait=false): returns a job_id immediately "
+            "for collection via reviewer_wait; pass wait=true to wait on the initial call. "
             "Supports design review, patch/code review, and stuck/open-ended triage. "
-            "Can be invoked in parallel across subsystems or risk dimensions. "
-            "Returns a session_id for follow-up calls via reviewer_resume."
-        ),
-        "inputSchema": {
-            "type": "object",
-            "properties": {
-                "cwd": {
-                    "type": "string",
-                    "description": "Absolute path to the repository or working directory to inspect (read-only).",
-                },
-                "packet": {
-                    "type": "string",
-                    "description": (
-                        "Structured review packet: user intent & hard constraints, explicit non-goals, "
-                        "git diff or file:line scope, and verification output."
-                    ),
-                },
-                "mode": {
-                    "type": "string",
-                    "enum": ["design", "review", "triage"],
-                    "description": "Optional mode hint; inferred from packet if omitted.",
-                },
-                "effort": {
-                    "type": "string",
-                    "enum": ["low", "medium", "high", "xhigh", "max"],
-                    "description": "Reasoning effort override (defaults to medium).",
-                },
-                "transcript_path": {
-                    "type": "string",
-                    "description": (
-                        "Optional path to the current Antigravity transcript.jsonl; recent user turns "
-                        "will be extracted so the reviewer can verify raw user intent directly."
-                    ),
-                },
-            },
-            "required": ["cwd", "packet"],
-        },
-    },
-    {
-        "name": "reviewer_start_batch",
-        "description": (
-            "Start multiple independent read-only Codex (gpt-6.2-sol) reviewer sessions in parallel "
-            "in a single call. Use this whenever a review spans multiple subsystems or risk dimensions. "
-            "Returns per-task results with session_id for optional follow-up via reviewer_resume."
+            "Returns per-task results with session_id for follow-up via reviewer_resume."
         ),
         "inputSchema": {
             "type": "object",
@@ -500,7 +489,7 @@ TOOLS = [
                 "tasks": {
                     "type": "array",
                     "minItems": 1,
-                    "description": "List of parallel review slices to run concurrently.",
+                    "description": "One or more review slices to run concurrently (use a 1-item list for a single review).",
                     "items": {
                         "type": "object",
                         "properties": {
@@ -510,11 +499,15 @@ TOOLS = [
                             },
                             "packet": {
                                 "type": "string",
-                                "description": "Structured review packet for this slice.",
+                                "description": (
+                                    "Structured review packet: user intent & hard constraints, explicit non-goals, "
+                                    "git diff or file:line scope, and verification output."
+                                ),
                             },
                             "mode": {
                                 "type": "string",
                                 "enum": ["design", "review", "triage"],
+                                "description": "Optional mode hint; inferred from packet if omitted.",
                             },
                             "effort": {
                                 "type": "string",
@@ -531,7 +524,18 @@ TOOLS = [
                 },
                 "transcript_path": {
                     "type": "string",
-                    "description": "Optional path to the current Antigravity transcript.jsonl.",
+                    "description": (
+                        "Optional path to the current Antigravity transcript.jsonl; recent user turns "
+                        "will be extracted so the reviewer can verify raw user intent directly."
+                    ),
+                },
+                "wait": {
+                    "type": "boolean",
+                    "description": "If false (default), return job_id immediately without blocking. If true, wait up to wait_seconds on this call.",
+                },
+                "wait_seconds": {
+                    "type": "number",
+                    "description": "Optional wait slice in seconds when wait=true (default 120, max 150).",
                 },
             },
             "required": ["cwd", "tasks"],
@@ -541,7 +545,8 @@ TOOLS = [
         "name": "reviewer_resume",
         "description": (
             "Resume an existing Codex (gpt-6.2-sol) reviewer session by session_id for follow-up "
-            "review passes, verification of fixes, or next-unit deltas without losing context."
+            "review passes, verification of fixes, or next-unit deltas without losing context. "
+            "Async by default (wait=false): returns a job_id immediately; pass wait=true to wait on the initial call."
         ),
         "inputSchema": {
             "type": "object",
@@ -559,6 +564,14 @@ TOOLS = [
                     "enum": ["low", "medium", "high", "xhigh", "max"],
                     "description": "Optional reasoning effort override (defaults to medium).",
                 },
+                "wait": {
+                    "type": "boolean",
+                    "description": "If false (default), return job_id immediately without blocking. If true, wait up to wait_seconds on this call.",
+                },
+                "wait_seconds": {
+                    "type": "number",
+                    "description": "Optional wait slice in seconds when wait=true (default 120, max 150).",
+                },
             },
             "required": ["session_id", "message"],
         },
@@ -566,19 +579,19 @@ TOOLS = [
     {
         "name": "reviewer_wait",
         "description": (
-            "Continue waiting for a long-running reviewer_start, reviewer_start_batch, or reviewer_resume "
-            "job that returned status='running' with a job_id. Repeat until it completes or codex exits with an error."
+            "Wait for an async reviewer_start or reviewer_resume job by job_id. "
+            "Repeat if it returns status='running' until it completes or codex exits with an error."
         ),
         "inputSchema": {
             "type": "object",
             "properties": {
                 "job_id": {
                     "type": "string",
-                    "description": "The job_id returned when a reviewer call returned status='running'.",
+                    "description": "The job_id returned by reviewer_start or reviewer_resume.",
                 },
                 "wait_seconds": {
                     "type": "number",
-                    "description": "Optional per-call wait slice in seconds (default 120, max 150).",
+                    "description": "Optional per-call wait slice in seconds (default 120, max 150; 0 for non-blocking poll).",
                 },
             },
             "required": ["job_id"],
@@ -593,8 +606,6 @@ def dispatch_tool_call(req_id: Any, params: dict[str, Any]) -> None:
     try:
         if name == "reviewer_start":
             data = handle_reviewer_start(args)
-        elif name == "reviewer_start_batch":
-            data = handle_reviewer_start_batch(args)
         elif name == "reviewer_resume":
             data = handle_reviewer_resume(args)
         elif name == "reviewer_wait":

@@ -21,7 +21,7 @@ A self-hosted suite of engineering plugins for [Antigravity](https://antigravity
 flowchart LR
     A["New Session<br/>PreInvocation Hooks"] -->|Project memory + workflow rules| B["Main Agent<br/>workflow + runtime_eval"]
     B -->|Scoped slices + Post-Impl Self-Review| W["Worker Subagent<br/>agents/worker.md"]
-    B -->|Design / Pre-Delivery Gate| C["Read-Only Codex Reviewer<br/>reviewer_start / batch / resume"]
+    B -->|Design / Pre-Delivery Gate| C["Read-Only Codex Reviewer<br/>reviewer_start / resume / wait"]
     C -->|P0-P1 Findings| B
     B -->|Attempt to Stop| D["Stop Hook 1<br/>Unfinished-Steps Guard"]
     D -->|All Steps Done| E["Stop Hook 2<br/>Auto-Learn Capture Turn"]
@@ -48,7 +48,7 @@ flowchart LR
 - **Scoped Coding Worker (`agents/worker.md`)**
   - Tool-isolated subagent (`read_file`, `edit_file`, `write_file`, `run_command`, `manage_task`, `search_web`) for parallel investigation, file-leased implementation slices, and a dedicated post-impl self-review turn (independent of whether `reviewer` runs).
 - **Independent Read-Only Reviewer MCP (`mcp/reviewer_server.py` + `mcp/reviewer_prompt.md`)**
-  - Zero-dependency Python stdio MCP server exposing `reviewer_start`, `reviewer_start_batch` (up to 6 concurrent subsystem/risk slices), `reviewer_resume`, and `reviewer_wait` (120s sync fast-path + polling to bypass Antigravity's 3-minute MCP call limit).
+  - Zero-dependency Python stdio MCP server exposing `reviewer_start` (batch-native parallel subsystem/risk slices), `reviewer_resume`, and `reviewer_wait` — async by default (`wait: false` returns `job_id` immediately; pass `wait: true` for a 120s initial wait slice).
   - Runs `codex exec -s read-only` with host configs/memories/plugins/hooks disabled and extracts recent raw user turns (`<user_history>`) from `transcript.jsonl` to independently verify intent.
 - **Unfinished-Steps Guard (`hooks/stop_unfinished_steps.py`)**
   - `Stop` hook: when the agent tries to stop while `fullyIdle=true` yet `update_steps` still has `in_progress` or `pending` items, injects a continuation prompt (capped at 2 retries per user turn).
@@ -163,7 +163,7 @@ Most capabilities activate **automatically**:
 
 - **Engineering & Reviews (`workflow`)**
   - Open any project: workflow rules guide design, parallel `worker` delegation, post-impl self-review, and verification.
-  - Use `reviewer_start(mode="design")` for architecture trade-offs, `reviewer_start` / `reviewer_start_batch` + `reviewer_resume` before shipping multi-file/high-risk changes, and `reviewer_start(mode="triage")` when stuck on a bug.
+  - Use `reviewer_start(tasks=[{mode="design", ...}])` for architecture trade-offs, `reviewer_start` + `reviewer_wait` / `reviewer_resume` before shipping multi-file/high-risk changes, and `reviewer_start(tasks=[{mode="triage", ...}])` when stuck on a bug.
 - **Memory & Skills (`memory`)**
   - Turn 1 automatically injects project summary, global preferences, and recent `learned.md` lessons; substantive turns trigger Auto-Learn on stop.
   - Explicitly say *"Remember this quirk in project memory"* (`learn`), *"Remember globally that..."* (`learn(scope="global")`), or *"Turn this runbook into a skill"* (`manage_skill`).

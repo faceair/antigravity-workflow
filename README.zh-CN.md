@@ -21,7 +21,7 @@
 flowchart LR
     A["新会话开始<br/>PreInvocation Hooks"] -->|注入项目记忆 + 工程规范| B["主 Agent<br/>workflow + runtime_eval"]
     B -->|并发分片 + 自审| W["Worker 子 Agent<br/>agents/worker.md"]
-    B -->|设计评审 / 交付前门禁| C["独立只读 Codex Reviewer<br/>reviewer_start / batch / resume"]
+    B -->|设计评审 / 交付前门禁| C["独立只读 Codex Reviewer<br/>reviewer_start / resume / wait"]
     C -->|P0-P1 缺陷反馈| B
     B -->|尝试结束时| D["Stop Hook 1<br/>未完成清单防早停"]
     D -->|步骤全清后| E["Stop Hook 2<br/>Auto-Learn 自动捕获"]
@@ -48,7 +48,7 @@ flowchart LR
 - **独立编码子 Agent（`agents/worker.md`）**
   - 严格隔离工具权限（`read_file`、`edit_file`、`write_file`、`run_command`、`manage_task`、`search_web`），用于并发调研、按文件租约并行实现，以及实现后的独立自审回合（Post-Impl Self-Review，独立于是否触发 `reviewer`）。
 - **独立只读 Reviewer MCP（`mcp/reviewer_server.py` + `mcp/reviewer_prompt.md`）**
-  - 零第三方依赖的 Python stdio MCP 服务，暴露 `reviewer_start`、`reviewer_start_batch`（单次并发最多 6 个子系统/风险维度）、`reviewer_resume` 与 `reviewer_wait`（120s 同步快路径 + 轮询，绕开 Antigravity 3 分钟 MCP 超时限制）。
+  - 零第三方依赖的 Python stdio MCP 服务，暴露 `reviewer_start`（原生 batch 并行多子系统/风险维度）、`reviewer_resume` 与 `reviewer_wait`——默认纯异步（`wait: false` 立刻返回 `job_id`，传入 `wait: true` 可在首次调用直接等待最多 120s）。
   - 通过 `codex exec -s read-only` 运行，关闭 Codex 宿主配置/记忆/插件/hooks，并直接从 `transcript.jsonl` 提取最近用户原始发言（`<user_history>`）核对真实意图。
 - **防早停守卫（`hooks/stop_unfinished_steps.py`）**
   - `Stop` Hook：当 `fullyIdle=true` 但 `update_steps` 清单仍有 `in_progress` 或 `pending` 项时，注入继续指令（单回合上限 2 次）。
@@ -163,7 +163,7 @@ cd oh-my-antigravity
 
 - **工程开发与审查（`workflow`）**
   - 进入任意项目对话，工程规则自动约束设计与验证；复杂任务由主 Agent 委派 `worker` 并行实现并自审。
-  - 方案对比用 `reviewer_start(mode="design")`，多文件重构或高风险改动交付前自动跑 `reviewer_start` / `reviewer_start_batch` + `reviewer_resume`，疑难 Bug 用 `reviewer_start(mode="triage")`。
+  - 方案对比用 `reviewer_start`（`mode="design"`），多文件重构或高风险改动交付前自动跑 `reviewer_start` + `reviewer_wait` / `reviewer_resume`，疑难 Bug 用 `mode="triage"`。
 - **记忆与技能沉淀（`memory`）**
   - 首轮自动注入项目历史摘要、全局偏好与 `learned.md`；实质性回合结束自动触发 Auto-Learn。
   - 也可随时显式指令：*"把这条坑记到项目记忆里"*（`learn`）、*"记住我全局偏好..."*（`learn(scope="global")`）、*"把刚才的流程沉淀成 skill"*（`manage_skill`）。
